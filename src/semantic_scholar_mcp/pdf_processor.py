@@ -11,8 +11,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-import fitz
 import httpx
+import pymupdf
 import pymupdf4llm
 from httpx import HTTPStatusError
 
@@ -343,7 +343,7 @@ def _make_serializable(obj: Any) -> Any:
     if isinstance(obj, list):
         return [_make_serializable(i) for i in obj]
     # Type-safe check for pymupdf Rect objects
-    if isinstance(obj, fitz.Rect | fitz.IRect):
+    if isinstance(obj, pymupdf.Rect | pymupdf.IRect):
         return [obj.x0, obj.y0, obj.x1, obj.y1]
     return obj
 

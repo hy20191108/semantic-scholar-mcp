@@ -98,7 +98,7 @@ warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
 # These packages ship no type information.
-module = ["fitz", "pymupdf4llm"]
+module = ["pymupdf", "pymupdf4llm"]
 ignore_missing_imports = true
 
 [tool.ruff]

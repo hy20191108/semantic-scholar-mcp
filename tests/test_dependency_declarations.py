@@ -25,9 +25,9 @@ def _requirements() -> dict[str, Requirement]:
     return {req.name.lower(): req for req in reqs}
 
 
-def test_pymupdf_is_declared_for_direct_fitz_import() -> None:
-    # pdf_processor.py imports fitz (PyMuPDF) directly; pymupdf4llm 2.0 no
-    # longer pulls PyMuPDF in as its own dependency.
+def test_pymupdf_is_declared_for_its_direct_import() -> None:
+    # pdf_processor.py imports pymupdf directly; pymupdf4llm 2.0 no longer
+    # pulls it in as its own dependency.
     assert "pymupdf" in _requirements()
 
 
