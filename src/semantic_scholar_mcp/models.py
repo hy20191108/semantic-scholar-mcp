@@ -22,6 +22,8 @@ from pydantic import (
     model_validator,
 )
 
+from core.types import FieldOfStudy, PublicationType
+
 # Type variables
 T = TypeVar("T")
 
@@ -29,40 +31,6 @@ T = TypeVar("T")
 # =============================================================================
 # ENUMS AND CONSTANTS
 # =============================================================================
-
-
-class PublicationType(str, Enum):
-    """Publication type enumeration."""
-
-    JOURNAL_ARTICLE = "JournalArticle"
-    CONFERENCE = "Conference"
-    REVIEW = "Review"
-    DATASET = "Dataset"
-    BOOK = "Book"
-    BOOK_CHAPTER = "BookChapter"
-    THESIS = "Thesis"
-    EDITORIAL = "Editorial"
-    NEWS = "News"
-    STUDY = "Study"
-    LETTER = "Letter"
-    REPOSITORY = "Repository"
-    UNKNOWN = "Unknown"
-
-    def __str__(self):
-        return self.value
-
-
-class ExternalIdType(str, Enum):
-    """External ID type enumeration."""
-
-    DOI = "DOI"
-    ARXIV = "ArXiv"
-    MAG = "MAG"
-    ACMID = "ACM"
-    PUBMED = "PubMed"
-    PUBMED_CENTRAL = "PubMedCentral"
-    DBLP = "DBLP"
-    CORPUS_ID = "CorpusId"
 
 
 class EmbeddingType(str, Enum):
@@ -166,14 +134,17 @@ class Paper(BaseModel):
             return str(v)
         return v
 
-    # Basic information
-    title: str
+    # Basic information. The API always returns paperId, and the title only when
+    # it is among the requested fields.
+    title: str | None = None
 
     @field_validator("title")
     @classmethod
     def validate_title(cls, v):
-        """Validate paper title is not empty."""
-        if not v or not v.strip():
+        """Validate that a returned title is not empty."""
+        if v is None:
+            return None
+        if not v.strip():
             raise ValueError("Paper title cannot be empty")
         return v.strip()
 
@@ -405,14 +376,37 @@ class Reference(BaseModel):
 
 
 class SearchFilters(BaseModel):
-    """Search filters for paper queries."""
+    """Conditions that narrow a paper search. The aliases are the API names."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     year_range: str | None = Field(None, alias="year")
-    fields_of_study: list[str] | None = Field(None, alias="fieldsOfStudy")
-    publication_types: list[str] | None = Field(None, alias="publicationTypes")
+    fields_of_study: list[FieldOfStudy] | None = Field(None, alias="fieldsOfStudy")
+    publication_types: list[PublicationType] | None = Field(
+        None, alias="publicationTypes"
+    )
     venue: str | None = None
     min_citation_count: int | None = Field(None, alias="minCitationCount")
     open_access_pdf: bool | None = Field(None, alias="openAccessPdf")
+
+    def to_params(self) -> dict[str, str]:
+        """Render the conditions as query parameters.
+
+        Ensures every condition that is set is in the result. An empty list, zero
+        citations and False do not narrow a search, so they are left out. The API
+        reads openAccessPdf=false as "open access only".
+        """
+        params = {}
+        for name, value in self.model_dump(by_alias=True).items():
+            if not value:
+                continue
+            if isinstance(value, list):
+                params[name] = ",".join(value)
+            elif value is True:
+                params[name] = "true"
+            else:
+                params[name] = str(value)
+        return params
 
 
 class SearchQuery(BaseModel):
@@ -421,9 +415,7 @@ class SearchQuery(BaseModel):
     query: str
     limit: int = 10
     offset: int = 0
-    fields: list[str] | None = None
-    sort: str | None = None
-    filters: SearchFilters | None = None
+    filters: SearchFilters = Field(default_factory=SearchFilters)
 
 
 class SearchResult(BaseModel):
@@ -452,38 +444,20 @@ class ApiResponse(BaseModel):
 
 
 class PaginatedResponse(BaseModel, Generic[T]):
-    """Paginated API response."""
-
-    model_config = ConfigDict(extra="allow")
+    """One page of results, with what the API says about the rest."""
 
     data: list[T]
-    total: int
     limit: int
     offset: int
+    total: int | None = None
     next_offset: int | None = Field(None, alias="next")
-    has_more_flag: bool | None = Field(default=None, alias="hasMore")
-
-    @model_validator(mode="before")
-    @classmethod
-    def transform_items_to_data(cls, data):
-        """Transform 'items' field to 'data' for backward compatibility."""
-        if isinstance(data, dict):
-            # If 'items' exists but 'data' doesn't, copy items to data
-            if "items" in data and "data" not in data:
-                data = data.copy()
-                data["data"] = data["items"]
-        return data
 
     @property
     def has_more(self) -> bool:
-        """Infer whether more results are available."""
-        if isinstance(self.has_more_flag, bool):
-            return self.has_more_flag
+        """Tell whether more results follow this page."""
         if self.next_offset is not None:
             return True
-        if self.total is None:
-            return False
-        return (self.offset + self.limit) < self.total
+        return self.total is not None and self.offset + self.limit < self.total
 
 
 # =============================================================================

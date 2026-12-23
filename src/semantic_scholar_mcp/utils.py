@@ -1,73 +1,7 @@
 """Utility functions for Semantic Scholar MCP Server."""
 
+import re
 from typing import Any
-
-from .models import PublicationType, SearchFilters
-
-
-def parse_year_range(year_range: str | None) -> tuple[int, int] | None:
-    """Parse year range string into start and end year tuple.
-
-    Args:
-        year_range: Year range string in format 'YYYY-YYYY' (e.g., '2020-2023')
-
-    Returns:
-        Tuple of (start_year, end_year) or None if invalid
-
-    Examples:
-        >>> parse_year_range('2020-2023')
-        (2020, 2023)
-        >>> parse_year_range('invalid')
-        None
-    """
-    if not year_range:
-        return None
-
-    if "-" in year_range:
-        parts = year_range.split("-")
-        if len(parts) == 2:
-            try:
-                start = int(parts[0])
-                end = int(parts[1])
-                return (start, end)
-            except ValueError:
-                return None
-
-    return None
-
-
-def create_search_filters(
-    publication_types: list[str] | None = None,
-    fields_of_study: list[str] | None = None,
-    year_range: str | None = None,
-    min_citation_count: int | None = None,
-    min_influential_citation_count: int | None = None,
-    venue_id: str | None = None,
-    open_access_only: bool = False,
-) -> SearchFilters | None:
-    """Create SearchFilters object from parameters."""
-    if not any(
-        [
-            publication_types,
-            fields_of_study,
-            year_range,
-            min_citation_count,
-            min_influential_citation_count,
-            venue_id,
-            open_access_only,
-        ]
-    ):
-        return None
-
-    return SearchFilters(
-        publication_types=[PublicationType(pt) for pt in (publication_types or [])],
-        fields_of_study=fields_of_study,
-        year_range=parse_year_range(year_range) if year_range else None,
-        min_citation_count=min_citation_count,
-        min_influential_citation_count=min_influential_citation_count,
-        venue_id=venue_id,
-        open_access_only=open_access_only,
-    )
 
 
 def format_success_response(data: Any) -> dict[str, Any]:
@@ -171,116 +105,52 @@ def validate_batch_size(ids: list[str], max_size: int = 500) -> None:
         raise ValueError(f"Too many IDs: {len(ids)}, maximum allowed: {max_size}")
 
 
-def validate_publication_types(publication_types: list[str]) -> list[PublicationType]:
-    """Validate and convert publication type strings to enum values.
+def _answer_name(name: str) -> str:
+    """Translate a field name of the API into the key that answers use.
 
-    Args:
-        publication_types: List of publication type strings
-
-    Returns:
-        List of valid PublicationType enum values (invalid types are skipped)
-
-    Examples:
-        >>> validate_publication_types(['JournalArticle', 'Conference'])
-        [PublicationType.JOURNAL_ARTICLE, PublicationType.CONFERENCE]
-        >>> validate_publication_types(['Invalid'])
-        []
+    Callers ask for citationCount, and answers say citation_count. The names of
+    external IDs, such as DOI, start with a capital letter and stay the same.
     """
-    if not publication_types:
-        return []
-
-    valid_types = []
-    for pt in publication_types:
-        try:
-            valid_types.append(PublicationType(pt))
-        except ValueError:
-            # Skip invalid publication types silently
-            continue
-
-    return valid_types
+    if name[:1].isupper():
+        return name
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()
 
 
-def extract_nested_field(data: dict[str, Any], field_path: str) -> Any:
-    """
-    Extract nested field value using dot notation.
-
-    Examples:
-        - "title" -> data["title"]
-        - "authors.name" -> [author["name"] for author in data["authors"]]
-        - "publicationVenue.name" -> data["publicationVenue"]["name"]
-
-    Args:
-        data: The data dictionary to extract from
-        field_path: The dot-notation field path
-
-    Returns:
-        The extracted value or None if not found
-    """
-    if not field_path or not data:
-        return None
-
-    parts = field_path.split(".")
-    current = data
-
-    for i, part in enumerate(parts):
-        if current is None:
-            return None
-
-        # Handle list case - extract field from all items
-        if isinstance(current, list):
-            # If we're at a list and have more parts, extract from each item
-            remaining_path = ".".join(parts[i:])
-            return [
-                extract_nested_field(item, remaining_path)
-                for item in current
-                if item is not None
-            ]
-
-        # Handle dict case
-        if isinstance(current, dict):
-            current = current.get(part)
-        else:
-            current = getattr(current, part, None)
-
-    return current
+def _read(data: Any, name: str) -> Any:
+    """Read one field, from every item when the data is a list."""
+    if isinstance(data, list):
+        return [_read(item, name) for item in data]
+    return data.get(name) if data else None
 
 
 def apply_field_selection(
     data: dict[str, Any], fields: list[str] | None
 ) -> dict[str, Any]:
-    """
-    Apply field selection to data using dot notation.
+    """Keep the requested fields of an answer.
+
+    Ensures every requested field is in the result, and is None when the paper has
+    no value for it. A nested field such as authors.name keeps the levels above it.
 
     Args:
-        data: The complete data dictionary
-        fields: List of fields to include (None means all fields)
-
-    Returns:
-        Filtered data dictionary with only requested fields
+        data: The complete answer
+        fields: Names that the API uses (None means all fields)
     """
     if not fields:
         return data
 
-    result = {}
+    # The API always returns the ID, and an answer without it names no paper.
+    result = {"paper_id": data["paper_id"]} if "paper_id" in data else {}
 
     for field in fields:
-        # Handle nested fields
-        if "." in field:
-            # For nested fields, we need to maintain the structure
-            parts = field.split(".")
-            value = extract_nested_field(data, field)
+        if any(field.startswith(f"{other}.") for other in fields):
+            continue  # The field above it is requested as a whole.
 
-            if value is not None:
-                # Reconstruct the nested structure
-                current = result
-                for part in parts[:-1]:
-                    if part not in current:
-                        current[part] = {}
-                    current = current[part]
-                current[parts[-1]] = value
-        else:
-            # Simple field
-            if field in data:
-                result[field] = data[field]
+        *above, last = [_answer_name(part) for part in field.split(".")]
+        value: Any = data
+        level = result
+        for name in above:
+            value = _read(value, name)
+            level = level.setdefault(name, {})
+        level[last] = _read(value, last)
 
     return result

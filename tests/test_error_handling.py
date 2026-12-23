@@ -6,7 +6,6 @@ import json
 import pytest
 
 from core.error_handler import (
-    ErrorRecoveryStrategy,
     MCPErrorHandler,
     mcp_error_handler,
 )
@@ -17,7 +16,6 @@ from core.exceptions import (
     MCPTimeoutError,
     MCPToolError,
     RateLimitError,
-    RetryExhaustedError,
     SemanticScholarMCPError,
     ValidationError,
     create_error_response,
@@ -119,35 +117,6 @@ class TestCustomExceptions:
         assert error.details["arguments"] == {"query": "test", "limit": 10}
         assert error.details["execution_id"] == "exec-123"
 
-    def test_retry_exhausted_error(self):
-        """Test RetryExhaustedError creation."""
-        last_error = ValueError("Original error")
-        retry_history = [
-            {
-                "attempt": 0,
-                "error_type": "ValueError",
-                "error_message": "Original error",
-            },
-            {
-                "attempt": 1,
-                "error_type": "ValueError",
-                "error_message": "Original error",
-            },
-        ]
-
-        error = RetryExhaustedError(
-            message="All retries failed",
-            max_retries=2,
-            last_error=last_error,
-            retry_history=retry_history,
-        )
-
-        assert error.error_code == ErrorCode.INTERNAL_ERROR
-        assert error.details["max_retries"] == 2
-        assert error.details["last_error"]["type"] == "ValueError"
-        assert len(error.details["retry_history"]) == 2
-        assert error.inner_exception == last_error
-
     def test_wrap_exception(self):
         """Test exception wrapping functionality."""
         original = ValueError("Original error")
@@ -175,71 +144,6 @@ class TestCustomExceptions:
         # Test without internal details
         response_clean = create_error_response(error, include_internal_details=False)
         assert "error" in response_clean
-
-
-class TestErrorRecovery:
-    """Test error recovery strategies."""
-
-    @pytest.mark.asyncio
-    async def test_error_recovery_strategy_success(self):
-        """Test successful recovery strategy."""
-        strategy = ErrorRecoveryStrategy(max_retries=2, retry_delay=0.1)
-
-        call_count = 0
-
-        async def failing_function():
-            nonlocal call_count
-            call_count += 1
-            if call_count < 2:
-                raise ValueError("Temporary failure")
-            return "success"
-
-        result = await strategy.execute_with_retry(failing_function)
-        assert result == "success"
-        assert call_count == 2
-
-    @pytest.mark.asyncio
-    async def test_error_recovery_strategy_exhausted(self):
-        """Test exhausted retry strategy."""
-        strategy = ErrorRecoveryStrategy(max_retries=2, retry_delay=0.1)
-
-        async def always_failing_function():
-            raise ValueError("Persistent failure")
-
-        with pytest.raises(RetryExhaustedError) as exc_info:
-            await strategy.execute_with_retry(always_failing_function)
-
-        error = exc_info.value
-        assert error.details["max_retries"] == 2
-        assert len(error.details["retry_history"]) == 3  # Initial + 2 retries
-
-    @pytest.mark.asyncio
-    async def test_error_recovery_with_actions(self):
-        """Test recovery strategy with recovery actions."""
-        recovery_called = []
-
-        async def recovery_action(error):
-            recovery_called.append(error)
-
-        strategy = ErrorRecoveryStrategy(
-            max_retries=1,
-            retry_delay=0.1,
-            recovery_actions=[recovery_action],
-        )
-
-        call_count = 0
-
-        async def failing_function():
-            nonlocal call_count
-            call_count += 1
-            if call_count < 2:
-                raise ValueError("Temporary failure")
-            return "success"
-
-        result = await strategy.execute_with_retry(failing_function)
-        assert result == "success"
-        assert len(recovery_called) == 1
-        assert isinstance(recovery_called[0], ValueError)
 
 
 class TestMCPErrorHandler:

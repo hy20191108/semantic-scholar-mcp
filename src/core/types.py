@@ -1,7 +1,7 @@
 """Type definitions and aliases for the Semantic Scholar MCP server."""
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -147,64 +147,47 @@ CITATION_FIELDS: list[str] = [
 ]
 
 
-# Enum-like types for API compatibility
-class ExternalIdType:
-    """External ID types supported by Semantic Scholar API."""
-
-    DOI = "DOI"
-    ARXIV = "ArXiv"
-    MAG = "MAG"
-    ACMID = "ACM"
-    PUBMED = "PubMed"
-    PUBMED_CENTRAL = "PubMedCentral"
-    DBLP = "DBLP"
-    CORPUS_ID = "CorpusId"
-
-
-class PublicationType:
-    """Publication types supported by Semantic Scholar API."""
-
-    JOURNAL_ARTICLE = "JournalArticle"
-    CONFERENCE = "Conference"
-    REVIEW = "Review"
-    DATASET = "Dataset"
-    BOOK = "Book"
-    BOOK_CHAPTER = "BookChapter"
-    THESIS = "Thesis"
-    EDITORIAL = "Editorial"
-    NEWS = "News"
-    STUDY = "Study"
-    LETTER = "Letter"
-    REPOSITORY = "Repository"
-    UNKNOWN = "Unknown"
-
-
-class FieldOfStudyType:
-    """Field of study types."""
-
-    COMPUTER_SCIENCE = "Computer Science"
-    MEDICINE = "Medicine"
-    CHEMISTRY = "Chemistry"
-    BIOLOGY = "Biology"
-    MATERIALS_SCIENCE = "Materials Science"
-    PHYSICS = "Physics"
-    GEOLOGY = "Geology"
-    PSYCHOLOGY = "Psychology"
-    ART = "Art"
-    HISTORY = "History"
-    GEOGRAPHY = "Geography"
-    SOCIOLOGY = "Sociology"
-    BUSINESS = "Business"
-    POLITICAL_SCIENCE = "Political Science"
-    ECONOMICS = "Economics"
-    PHILOSOPHY = "Philosophy"
-    MATHEMATICS = "Mathematics"
-    ENGINEERING = "Engineering"
-    ENVIRONMENTAL_SCIENCE = "Environmental Science"
-    AGRICULTURAL_SCIENCE = "Agricultural and Food Sciences"
-    EDUCATION = "Education"
-    LAW = "Law"
-    LINGUISTICS = "Linguistics"
+# The API finds no papers for any other value, and does not say why.
+PublicationType = Literal[
+    "Review",
+    "JournalArticle",
+    "CaseReport",
+    "ClinicalTrial",
+    "Conference",
+    "Dataset",
+    "Editorial",
+    "LettersAndComments",
+    "MetaAnalysis",
+    "News",
+    "Study",
+    "Book",
+    "BookSection",
+]
+FieldOfStudy = Literal[
+    "Computer Science",
+    "Medicine",
+    "Chemistry",
+    "Biology",
+    "Materials Science",
+    "Physics",
+    "Geology",
+    "Psychology",
+    "Art",
+    "History",
+    "Geography",
+    "Sociology",
+    "Business",
+    "Political Science",
+    "Economics",
+    "Philosophy",
+    "Mathematics",
+    "Engineering",
+    "Environmental Science",
+    "Agricultural and Food Sciences",
+    "Education",
+    "Law",
+    "Linguistics",
+]
 
 
 class VenueType:

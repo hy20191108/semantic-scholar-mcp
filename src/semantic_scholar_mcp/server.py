@@ -22,6 +22,7 @@ from time import perf_counter
 from typing import Any, ParamSpec, TypeVar, cast
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field
 
 from core.config import ApplicationConfig, get_config
@@ -34,6 +35,7 @@ from core.logging import (
     initialize_logging,
 )
 from core.metrics_collector import MetricsCollector
+from core.types import FieldOfStudy, PublicationType
 
 from .agent import ResearchAgent
 from .api_client import SemanticScholarClient
@@ -46,7 +48,6 @@ from .models import (
 from .pdf_processor import OutputMode
 from .utils import (
     apply_field_selection,
-    create_search_filters,
     extract_field_value,
     validate_batch_size,
 )
@@ -55,6 +56,29 @@ from .utils import (
 TResult = TypeVar("TResult")
 ToolResult = str  # Type alias for tool results (Serena-style string responses)
 logger = get_logger(__name__)
+
+
+class StrictFastMCP(FastMCP):
+    """FastMCP that refuses the arguments a tool does not define.
+
+    FastMCP drops them, so the caller would get the answer to another question
+    without noticing.
+    """
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        """Call a tool after checking that it knows every argument."""
+        accepted = {
+            tool.name: list(tool.inputSchema.get("properties", {}))
+            for tool in await self.list_tools()
+        }
+        unknown = sorted(set(arguments) - set(accepted.get(name, arguments)))
+        if unknown:
+            raise ToolError(
+                f"{name} does not accept {', '.join(unknown)}. "
+                f"It accepts: {', '.join(accepted[name]) or 'no arguments'}."
+            )
+        return await super().call_tool(name, arguments)
+
 
 # Initial MCP instructions (visible to MCP clients that honor server instructions)
 INITIAL_MCP_INSTRUCTIONS = (
@@ -68,7 +92,7 @@ INITIAL_MCP_INSTRUCTIONS = (
 )
 
 # Initialize MCP server with initial instructions (Serena-style)
-mcp = FastMCP(name="semantic-scholar-mcp", instructions=INITIAL_MCP_INSTRUCTIONS)
+mcp = StrictFastMCP(name="semantic-scholar-mcp", instructions=INITIAL_MCP_INSTRUCTIONS)
 
 # Global instances (initialized in initialize_server)
 config: ApplicationConfig | None = None
@@ -158,7 +182,11 @@ async def _call_client_method(
 
 
 def _model_to_dict(payload: Any) -> dict[str, Any]:
-    """Convert Pydantic models or mappings to plain dictionaries."""
+    """Convert Pydantic models or mappings to plain dictionaries.
+
+    Leaves out what the API did not say. A default such as a citation count of 0
+    would look like a fact to the agent.
+    """
 
     if hasattr(payload, "model_dump"):
         # Try different combinations for compatibility with various
@@ -166,7 +194,7 @@ def _model_to_dict(payload: Any) -> dict[str, Any]:
         try:
             return cast(
                 dict[str, Any],
-                payload.model_dump(mode="json", exclude_none=True),
+                payload.model_dump(mode="json", exclude_none=True, exclude_unset=True),
             )
         except TypeError:
             try:
@@ -647,11 +675,8 @@ async def search_papers(
     ),
     offset: int = Field(default=0, ge=0, description="Offset for pagination"),
     year: int | None = Field(default=None, description="Filter by publication year"),
-    fields_of_study: list[str] | None = Field(
+    fields_of_study: list[FieldOfStudy] | None = Field(
         default=None, description="Filter by fields of study"
-    ),
-    sort: str | None = Field(
-        default=None, description="Sort order (relevance, citationCount, year)"
     ),
     fields: list[str] | None = Field(
         default=None,
@@ -670,7 +695,6 @@ async def search_papers(
         offset: Pagination offset (default: 0)
         year: Filter by publication year (optional)
         fields_of_study: Filter by academic fields (optional)
-        sort: Sort order - "relevance", "citationCount", or "year" (optional)
         fields: Specific fields to include in response, supports dot notation (optional)
 
     Returns:
@@ -689,11 +713,9 @@ async def search_papers(
         offset=offset,
         year=year,
         fields_of_study=fields_of_study,
-        sort=sort,
     )
 
     actual_limit, actual_offset = extract_pagination_params(limit, offset, 10)
-    actual_sort = extract_field_value(sort)
     actual_year = extract_field_value(year)
     actual_fields_of_study = extract_field_value(fields_of_study)
     actual_fields = extract_field_value(fields)
@@ -702,7 +724,6 @@ async def search_papers(
         "Extracted parameters",
         actual_limit=actual_limit,
         actual_offset=actual_offset,
-        actual_sort=actual_sort,
         actual_year=actual_year,
         actual_fields_of_study=actual_fields_of_study,
         requested_fields=actual_fields,
@@ -712,24 +733,15 @@ async def search_papers(
         query=query,
         limit=actual_limit,
         offset=actual_offset,
-        sort=actual_sort,
-        fields=actual_fields,
+        filters=SearchFilters(
+            year_range=str(actual_year) if actual_year is not None else None,
+            fields_of_study=actual_fields_of_study,
+        ),
     )
 
-    filters_kwargs: dict[str, Any] = {}
-    if actual_year is not None:
-        filters_kwargs["year"] = str(actual_year)
-    if actual_fields_of_study:
-        filters_kwargs["fields_of_study"] = actual_fields_of_study
-
-    if filters_kwargs:
-        search_query.filters = SearchFilters(**filters_kwargs)
-        logger.debug_mcp(
-            "Applied search filters",
-            filters=search_query.filters.model_dump() if search_query.filters else None,
-        )
-
-    result = await _with_api_client(lambda client: client.search_papers(search_query))
+    result = await _call_client_method(
+        "search_papers", search_query, fields=actual_fields
+    )
     papers_data = _serialize_items(result.data, actual_fields)
     payload = {
         "data": papers_data,
@@ -785,7 +797,12 @@ async def get_paper(
     )
     paper_dict = _model_to_dict(paper)
     if actual_fields:
-        paper_dict = apply_field_selection(paper_dict, actual_fields)
+        requested = list(actual_fields)
+        if include_citations:
+            requested.append("citations")
+        if include_references:
+            requested.append("references")
+        paper_dict = apply_field_selection(paper_dict, requested)
     return json.dumps({"data": paper_dict}, ensure_ascii=False, indent=2)
 
 
@@ -1157,10 +1174,10 @@ async def bulk_search_papers(
         default=None,
         description="Fields to include in response (supports dot notation)",
     ),
-    publication_types: list[str] | None = Field(
+    publication_types: list[PublicationType] | None = Field(
         default=None, description="Publication types to filter by"
     ),
-    fields_of_study: list[str] | None = Field(
+    fields_of_study: list[FieldOfStudy] | None = Field(
         default=None, description="Fields of study to filter by"
     ),
     year_range: str | None = Field(
@@ -1171,18 +1188,21 @@ async def bulk_search_papers(
         default=None, description="Minimum citation count"
     ),
     open_access_pdf: bool | None = Field(
-        default=None, description="Filter by open access PDF availability"
+        default=None, description="Return only papers with an open access PDF"
     ),
     sort: str | None = Field(
         default=None,
-        description="Sort order (relevance, citationCount, publicationDate)",
+        description=(
+            "Sort as field:order, where field is paperId, publicationDate or "
+            "citationCount (e.g., 'citationCount:desc')"
+        ),
     ),
 ) -> str:
     """
-    Bulk search papers with advanced filtering (unlimited results).
+    Search papers in bulk and return up to 1,000 of them at once.
 
-    Performs comprehensive search across Semantic Scholar with multiple filter criteria,
-    suitable for large-scale research analysis and dataset creation.
+    Suitable for large-scale research analysis and dataset creation. When more papers
+    match, narrow the conditions, for example by year, to reach the rest.
 
     Args:
         query: Search query string
@@ -1194,13 +1214,16 @@ async def bulk_search_papers(
         year_range: Publication year range (e.g., '2020-2023', '2020-', '-2023')
         venue: Publication venue to filter by
         min_citation_count: Minimum citation threshold
-        open_access_pdf: Filter by open access PDF availability
-        sort: Sort order - "relevance", "citationCount", or "publicationDate"
+        open_access_pdf: Return only papers with an open access PDF
+        sort: Sort as field:order, where field is "paperId", "publicationDate" or
+            "citationCount" (e.g., 'citationCount:desc')
 
     Returns:
         JSON object with:
         - data: list[Paper]
         - count: int number of papers returned
+        - total: int number of papers that match
+        - has_more: bool whether more papers match than were returned
 
     """
     # Extract actual field value
@@ -1210,16 +1233,23 @@ async def bulk_search_papers(
         "search_papers_bulk",
         query=query,
         fields=actual_fields,
-        publication_types=publication_types,
-        fields_of_study=fields_of_study,
-        year_range=year_range,
-        venue=venue,
-        min_citation_count=min_citation_count,
-        open_access_pdf=open_access_pdf,
-        sort=sort,
+        filters=SearchFilters(
+            publication_types=extract_field_value(publication_types),
+            fields_of_study=extract_field_value(fields_of_study),
+            year_range=extract_field_value(year_range),
+            venue=extract_field_value(venue),
+            min_citation_count=extract_field_value(min_citation_count),
+            open_access_pdf=extract_field_value(open_access_pdf),
+        ),
+        sort=extract_field_value(sort),
     )
-    papers_data = _serialize_items(papers, actual_fields)
-    payload = {"data": papers_data, "count": len(papers_data)}
+    papers_data = _serialize_items(papers.data, actual_fields)
+    payload = {
+        "data": papers_data,
+        "count": len(papers_data),
+        "total": papers.total,
+        "has_more": papers.has_more,
+    }
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
@@ -1271,10 +1301,7 @@ async def search_papers_match(
 @with_tool_instructions("autocomplete_query")
 @mcp.tool()
 @mcp_error_handler(tool_name="autocomplete_query")
-async def autocomplete_query(
-    query: str,
-    limit: int = Field(default=10, ge=1, le=50, description="Number of suggestions"),
-) -> str:
+async def autocomplete_query(query: str) -> str:
     """
     Get query autocompletion suggestions.
 
@@ -1282,7 +1309,6 @@ async def autocomplete_query(
 
     Args:
         query: Partial query string to complete
-        limit: Maximum number of suggestions to return (1-50, default: 10)
 
     Returns:
         JSON object with:
@@ -1293,7 +1319,6 @@ async def autocomplete_query(
     suggestions = await _call_client_method(
         "autocomplete_query",
         query=query,
-        limit=limit,
     )
     payload = {"data": suggestions, "count": len(suggestions)}
     return json.dumps(payload, ensure_ascii=False, indent=2)
@@ -1305,7 +1330,6 @@ async def autocomplete_query(
 async def search_snippets(
     query: str,
     limit: int = Field(default=10, ge=1, le=100, description="Number of snippets"),
-    offset: int = Field(default=0, ge=0, description="Offset for pagination"),
 ) -> str:
     """
     Search text snippets in papers.
@@ -1316,34 +1340,16 @@ async def search_snippets(
     Args:
         query: Search query string
         limit: Maximum number of snippets to return (1-100, default: 10)
-        offset: Pagination offset (default: 0)
 
     Returns:
         JSON object with:
         - data: list[dict] snippets
-        - total: int total hits (from API)
-        - offset: int request offset
-        - limit: int page size
-        - has_more: bool whether more results are available
+        - count: int number of snippets returned
 
     """
-    result = await _call_client_method(
-        "search_snippets",
-        query=query,
-        limit=limit,
-        offset=offset,
-    )
-    return json.dumps(
-        {
-            "data": result.data,
-            "total": result.total,
-            "offset": result.offset,
-            "limit": result.limit,
-            "has_more": result.has_more,
-        },
-        ensure_ascii=False,
-        indent=2,
-    )
+    snippets = await _call_client_method("search_snippets", query=query, limit=limit)
+    payload = {"data": snippets, "count": len(snippets)}
+    return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
 @with_tool_instructions("batch_get_authors")
@@ -1605,6 +1611,21 @@ async def get_paper_fulltext(
             value=selected_mode,
         )
 
+    # Lines and matches are taken from the Markdown, so chunks cannot honor them.
+    wants_part = any(
+        extract_field_value(option) is not None
+        for option in (start_line, end_line, search_pattern)
+    )
+    if wants_part and selected_mode == "chunks":
+        if actual_output_mode:
+            raise ValidationError(
+                "start_line, end_line and search_pattern need "
+                "output_mode 'markdown' or 'both'",
+                field="output_mode",
+                value=selected_mode,
+            )
+        selected_mode = "markdown"
+
     typed_mode: OutputMode = cast(OutputMode, selected_mode)
 
     async def _runner(client: SemanticScholarClient):
@@ -1702,10 +1723,10 @@ async def search_papers_with_embeddings(
     ),
     limit: int = Field(default=10, ge=1, le=100, description="Number of results"),
     offset: int = Field(default=0, ge=0, description="Offset for pagination"),
-    publication_types: list[str] | None = Field(
+    publication_types: list[PublicationType] | None = Field(
         default=None, description="Filter by publication types"
     ),
-    fields_of_study: list[str] | None = Field(
+    fields_of_study: list[FieldOfStudy] | None = Field(
         default=None, description="Filter by fields of study"
     ),
     year_range: str | None = Field(
@@ -1742,11 +1763,11 @@ async def search_papers_with_embeddings(
         - has_more: bool whether more results are available
 
     """
-    filters = create_search_filters(
-        publication_types=publication_types,
-        fields_of_study=fields_of_study,
-        year_range=year_range,
-        min_citation_count=min_citation_count,
+    filters = SearchFilters(
+        publication_types=extract_field_value(publication_types),
+        fields_of_study=extract_field_value(fields_of_study),
+        year_range=extract_field_value(year_range),
+        min_citation_count=extract_field_value(min_citation_count),
     )
 
     search_query = SearchQuery(

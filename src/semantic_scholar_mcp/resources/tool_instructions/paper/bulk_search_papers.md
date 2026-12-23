@@ -1,4 +1,4 @@
 ### Next Steps
-- Inspect aggregated hits and decide which query succeeded.
+- Compare `count` with `total` to see how many matching papers are missing.
 - Ask for focused summaries of the best-performing results.
-- Iterate on the weaker queries with refined keywords.
+- When `has_more` is true, narrow the conditions, for example by year, to reach the rest.
