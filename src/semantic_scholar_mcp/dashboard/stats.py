@@ -46,8 +46,8 @@ class DashboardStats:
     # Server metrics
     start_time: float = field(default_factory=time.time)
 
-    # Thread safety
-    _lock: threading.Lock = field(default_factory=threading.Lock)
+    # Thread safety. get_summary() holds the lock while it calls the other getters.
+    _lock: threading.RLock = field(default_factory=threading.RLock)
 
     def record_tool_call(
         self, tool_name: str, duration: float, success: bool = True

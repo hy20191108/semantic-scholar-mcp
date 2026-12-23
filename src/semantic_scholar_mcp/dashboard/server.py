@@ -85,17 +85,17 @@ class DashboardAPI:
     def __init__(
         self,
         stats: DashboardStats,
-        log_messages: list[str] | None = None,
+        log_messages: list[str],
     ) -> None:
         """
         Initialize Dashboard API.
 
         Args:
             stats: DashboardStats instance for data collection
-            log_messages: Optional list of log messages for display
+            log_messages: List that the server appends its log messages to
         """
         self.stats = stats
-        self.log_messages = log_messages or []
+        self.log_messages = log_messages
         self._app = Flask(
             __name__,
             static_folder=str(DASHBOARD_DIR),
