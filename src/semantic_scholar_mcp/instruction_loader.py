@@ -150,37 +150,3 @@ def load_all_instructions() -> dict[str, ToolInstruction]:
 
 # Markdown-based instruction loading (for backward compatibility with server.py)
 # These functions load instruction text from .md template files
-
-
-# Mapping of tool names to their template paths
-TOOL_TEMPLATE_MAPPING: Final[dict[str, str]] = {
-    # Paper tools
-    "search_papers": "paper/search_papers.md",
-    "get_paper": "paper/get_paper.md",
-    "get_paper_citations": "paper/get_paper_citations.md",
-    "get_paper_references": "paper/get_paper_references.md",
-    "get_paper_authors": "paper/get_paper_authors.md",
-    "batch_get_papers": "paper/batch_get_papers.md",
-    "bulk_search_papers": "paper/bulk_search_papers.md",
-    "search_papers_match": "paper/search_papers_match.md",
-    "get_paper_with_embeddings": "paper/get_paper_with_embeddings.md",
-    "search_papers_with_embeddings": "paper/search_papers_with_embeddings.md",
-    # Author tools
-    "search_authors": "author/search_authors.md",
-    "get_author": "author/get_author.md",
-    "get_author_papers": "author/get_author_papers.md",
-    "batch_get_authors": "author/batch_get_authors.md",
-    # Dataset tools
-    "get_dataset_releases": "dataset/get_dataset_releases.md",
-    "get_dataset_info": "dataset/get_dataset_info.md",
-    "get_dataset_download_links": "dataset/get_dataset_download_links.md",
-    "get_incremental_dataset_updates": "dataset/get_incremental_dataset_updates.md",
-    # PDF tools
-    "get_paper_fulltext": "pdf/get_paper_fulltext.md",
-    # Prompts/advanced tools
-    "get_recommendations_for_paper": "prompts/get_recommendations_for_paper.md",
-    "get_recommendations_batch": "prompts/get_recommendations_batch.md",
-    "autocomplete_query": "prompts/autocomplete_query.md",
-    "search_snippets": "prompts/search_snippets.md",
-    "check_api_key_status": "prompts/check_api_key_status.md",
-}

@@ -195,15 +195,6 @@ class ContextLogger(ILogger):
             kwargs["mcp_debug"] = True
             self.debug(message, **kwargs)
 
-    def trace_tool_execution(
-        self, tool_name: str, operation: str, **kwargs: Any
-    ) -> None:
-        """Log tool execution trace."""
-        kwargs.update(
-            {"tool_name": tool_name, "operation": operation, "execution_trace": True}
-        )
-        self.debug_mcp(f"Tool execution: {tool_name}.{operation}", **kwargs)
-
     def log_api_request(self, method: str, url: str, **kwargs: Any) -> None:
         """Log API request details (when API payload logging is enabled)."""
         if os.getenv("LOG_API_PAYLOADS", "false").lower() == "true":
@@ -289,33 +280,6 @@ class ContextLogger(ILogger):
         kwargs.update(filtered_context)
         self.error(f"Error occurred: {error}", **kwargs)
 
-    def log_error_recovery(
-        self,
-        error_id: str,
-        recovery_action: str,
-        success: bool,
-        details: dict[str, Any] | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Log error recovery attempt."""
-        recovery_context = {
-            "error_id": error_id,
-            "recovery_action": recovery_action,
-            "recovery_success": success,
-            "recovery_timestamp": datetime.now(timezone.utc).isoformat(),
-        }
-
-        if details:
-            recovery_context.update(details)
-
-        kwargs.update(recovery_context)
-        level = logging.INFO if success else logging.WARNING
-        self._log(
-            level,
-            f"Recovery {'succeeded' if success else 'failed'}: {recovery_action}",
-            **kwargs,
-        )
-
     def log_performance_warning(
         self,
         operation: str,
@@ -341,28 +305,6 @@ class ContextLogger(ILogger):
             f"(threshold: {threshold:.2f}s)",
             **kwargs,
         )
-
-    def log_security_event(
-        self,
-        event_type: str,
-        severity: str,
-        details: dict[str, Any] | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Log security-related events."""
-        security_context = {
-            "event_type": event_type,
-            "severity": severity,
-            "security_event": True,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        }
-
-        if details:
-            security_context.update(details)
-
-        kwargs.update(security_context)
-        level = logging.ERROR if severity == "high" else logging.WARNING
-        self._log(level, f"Security event: {event_type}", **kwargs)
 
     def log_resource_usage(
         self,
@@ -525,22 +467,6 @@ def log_performance(
     return decorator
 
 
-# Context managers for correlation tracking
-class CorrelationContext:
-    """Context manager for correlation ID tracking."""
-
-    def __init__(self, correlation_id: str | None = None):
-        self.correlation_id = correlation_id or str(uuid.uuid4())
-        self._token = None
-
-    def __enter__(self):
-        self._token = correlation_id_var.set(self.correlation_id)
-        return self.correlation_id
-
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        correlation_id_var.reset(self._token)
-
-
 class RequestContext:
     """Context manager for request tracking (supports both sync and async)."""
 
@@ -565,74 +491,6 @@ class RequestContext:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        for token in reversed(self._tokens):
-            if token:
-                token.var.reset(token)
-
-    async def __aenter__(self):
-        """Async context manager entry."""
-        return self.__enter__()
-
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
-        """Async context manager exit."""
-        return self.__exit__(exc_type, exc_val, exc_tb)
-
-
-class MCPToolContext:
-    """Context manager for MCP tool execution tracking."""
-
-    def __init__(
-        self,
-        tool_name: str,
-        operation: str = "execute",
-        correlation_id: str | None = None,
-    ):
-        self.tool_name = tool_name
-        self.operation = operation
-        self.correlation_id = (
-            correlation_id or correlation_id_var.get() or str(uuid.uuid4())
-        )
-        self._tokens = []
-        self._start_time = None
-
-    def __enter__(self):
-        self._start_time = time.time()
-        self._tokens.append(tool_name_var.set(self.tool_name))
-        self._tokens.append(mcp_operation_var.set(self.operation))
-        self._tokens.append(correlation_id_var.set(self.correlation_id))
-
-        # Log tool start if MCP debugging is enabled
-        if os.getenv("DEBUG_MCP_MODE", "false").lower() == "true":
-            logger = get_logger(f"mcp.tool.{self.tool_name}")
-            logger.debug_mcp(
-                f"Tool {self.tool_name} starting",
-                tool_operation=self.operation,
-                start_time=self._start_time,
-            )
-
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        # Log tool completion if MCP debugging is enabled
-        if os.getenv("DEBUG_MCP_MODE", "false").lower() == "true" and self._start_time:
-            elapsed = time.time() - self._start_time
-            logger = get_logger(f"mcp.tool.{self.tool_name}")
-
-            if exc_type is None:
-                logger.debug_mcp(
-                    f"Tool {self.tool_name} completed successfully",
-                    tool_operation=self.operation,
-                    elapsed_seconds=elapsed,
-                )
-            else:
-                logger.debug_mcp(
-                    f"Tool {self.tool_name} failed",
-                    tool_operation=self.operation,
-                    elapsed_seconds=elapsed,
-                    exception_type=exc_type.__name__ if exc_type else None,
-                    exception_message=str(exc_val) if exc_val else None,
-                )
-
         for token in reversed(self._tokens):
             if token:
                 token.var.reset(token)

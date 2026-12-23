@@ -273,12 +273,3 @@ def set_global_error_handler(handler: MCPErrorHandler) -> None:
     """
     global _global_error_handler
     _global_error_handler = handler
-
-
-def get_global_error_handler() -> MCPErrorHandler | None:
-    """Get global error handler instance.
-
-    Returns:
-        Global error handler instance or None if not set
-    """
-    return _global_error_handler

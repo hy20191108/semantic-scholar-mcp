@@ -108,25 +108,6 @@ class MetricsCollector(IMetricsCollector):
                 }
             )
 
-    async def record_rate(
-        self, name: str, labels: dict[str, str] | None = None
-    ) -> None:
-        """Record a rate metric."""
-        if not self.enabled:
-            return
-
-        async with self._lock:
-            key = self._make_key(name, labels)
-            current_time = time.time()
-            rate_data = self._metrics["rates"][key]
-
-            # Reset window if more than 60 seconds have passed
-            if current_time - rate_data["window_start"] > 60:
-                rate_data["count"] = 0
-                rate_data["window_start"] = current_time
-
-            rate_data["count"] += 1
-
     async def record_error(
         self, name: str, error: Exception, labels: dict[str, str] | None = None
     ) -> None:
@@ -203,24 +184,6 @@ class MetricsCollector(IMetricsCollector):
 
             return summary
 
-    async def reset_metrics(self) -> None:
-        """Reset all metrics."""
-        async with self._lock:
-            self._metrics = {
-                "counters": defaultdict(int),
-                "gauges": defaultdict(float),
-                "histograms": defaultdict(lambda: deque(maxlen=self.max_history)),
-                "timers": defaultdict(lambda: deque(maxlen=self.max_history)),
-                "rates": defaultdict(lambda: {"count": 0, "window_start": time.time()}),
-                "errors": defaultdict(
-                    lambda: {
-                        "count": 0,
-                        "last_error": None,
-                        "error_types": defaultdict(int),
-                    }
-                ),
-            }
-
     async def get_health_status(self) -> dict[str, Any]:
         """Get health status based on metrics."""
         async with self._lock:
@@ -286,88 +249,6 @@ def set_global_metrics_collector(collector: MetricsCollector) -> None:
     """
     global _global_metrics_collector
     _global_metrics_collector = collector
-
-
-# Metrics collection decorators
-def collect_metrics(
-    counter_name: str | None = None,
-    timer_name: str | None = None,
-    error_name: str | None = None,
-    labels: dict[str, str] | None = None,
-):
-    """Decorator to collect metrics for functions.
-
-    Args:
-        counter_name: Counter metric name
-        timer_name: Timer metric name
-        error_name: Error metric name
-        labels: Labels for metrics
-
-    Returns:
-        Decorator function
-    """
-
-    def decorator(func):
-        async def async_wrapper(*args, **kwargs):
-            collector = get_global_metrics_collector()
-
-            # Increment counter
-            if counter_name:
-                await collector.increment_counter(counter_name, labels=labels)
-
-            # Time the function
-            start_time = time.time()
-            try:
-                result = await func(*args, **kwargs)
-
-                # Record timing
-                if timer_name:
-                    duration = time.time() - start_time
-                    await collector.record_timer(timer_name, duration, labels=labels)
-
-                return result
-            except Exception as error:
-                # Record error
-                if error_name:
-                    await collector.record_error(error_name, error, labels=labels)
-                raise
-
-        def sync_wrapper(*args, **kwargs):
-            collector = get_global_metrics_collector()
-
-            # Increment counter
-            if counter_name:
-                asyncio.create_task(
-                    collector.increment_counter(counter_name, labels=labels)
-                )
-
-            # Time the function
-            start_time = time.time()
-            try:
-                result = func(*args, **kwargs)
-
-                # Record timing
-                if timer_name:
-                    duration = time.time() - start_time
-                    asyncio.create_task(
-                        collector.record_timer(timer_name, duration, labels=labels)
-                    )
-
-                return result
-            except Exception as error:
-                # Record error
-                if error_name:
-                    asyncio.create_task(
-                        collector.record_error(error_name, error, labels=labels)
-                    )
-                raise
-
-        # Return appropriate wrapper
-        if asyncio.iscoroutinefunction(func):
-            return async_wrapper
-        return sync_wrapper
-
-    return decorator
 
 
 class PerformanceMonitor:

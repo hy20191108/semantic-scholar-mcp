@@ -13,7 +13,6 @@ from typing import Any, TypeVar
 
 from .config import get_config
 from .interfaces import ICache
-from .logging import get_logger
 from .metrics_collector import MetricsCollector
 
 T = TypeVar("T")
@@ -90,16 +89,6 @@ class InMemoryCache(ICache[str, Any]):
 
             return True
 
-    def make_key(self, *args, **kwargs) -> str:
-        """Create a cache key from arguments.
-
-        Uses simple string concatenation for better performance than hashing.
-        Format: arg1:arg2:...:key1=val1:key2=val2:...
-        """
-        parts = [str(arg) for arg in args]
-        parts.extend(f"{k}={v}" for k, v in sorted(kwargs.items()))
-        return ":".join(parts)
-
 
 # Factory functions for service creation
 
@@ -117,11 +106,6 @@ def create_metrics_collector() -> MetricsCollector:
     """Create metrics collector instance."""
     config = get_config()
     return MetricsCollector(max_history=1000, enabled=config.metrics.enabled)
-
-
-def create_logger(name: str) -> Any:
-    """Create logger instance."""
-    return get_logger(name)
 
 
 # Simple service registry
