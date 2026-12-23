@@ -181,7 +181,11 @@ async def _call_client_method(
 
 
 def _model_to_dict(payload: Any) -> dict[str, Any]:
-    """Convert Pydantic models or mappings to plain dictionaries."""
+    """Convert Pydantic models or mappings to plain dictionaries.
+
+    Leaves out what the API did not say. A default such as a citation count of 0
+    would look like a fact to the agent.
+    """
 
     if hasattr(payload, "model_dump"):
         # Try different combinations for compatibility with various
@@ -189,7 +193,7 @@ def _model_to_dict(payload: Any) -> dict[str, Any]:
         try:
             return cast(
                 dict[str, Any],
-                payload.model_dump(mode="json", exclude_none=True),
+                payload.model_dump(mode="json", exclude_none=True, exclude_unset=True),
             )
         except TypeError:
             try:
@@ -792,7 +796,12 @@ async def get_paper(
     )
     paper_dict = _model_to_dict(paper)
     if actual_fields:
-        paper_dict = apply_field_selection(paper_dict, actual_fields)
+        requested = list(actual_fields)
+        if include_citations:
+            requested.append("citations")
+        if include_references:
+            requested.append("references")
+        paper_dict = apply_field_selection(paper_dict, requested)
     return json.dumps({"data": paper_dict}, ensure_ascii=False, indent=2)
 
 
@@ -1189,10 +1198,10 @@ async def bulk_search_papers(
     ),
 ) -> str:
     """
-    Bulk search papers with advanced filtering (unlimited results).
+    Search papers in bulk and return up to 1,000 of them at once.
 
-    Performs comprehensive search across Semantic Scholar with multiple filter criteria,
-    suitable for large-scale research analysis and dataset creation.
+    Suitable for large-scale research analysis and dataset creation. When more papers
+    match, narrow the conditions, for example by year, to reach the rest.
 
     Args:
         query: Search query string
@@ -1212,6 +1221,8 @@ async def bulk_search_papers(
         JSON object with:
         - data: list[Paper]
         - count: int number of papers returned
+        - total: int number of papers that match
+        - has_more: bool whether more papers match than were returned
 
     """
     # Extract actual field value
@@ -1231,8 +1242,13 @@ async def bulk_search_papers(
         ),
         sort=extract_field_value(sort),
     )
-    papers_data = _serialize_items(papers, actual_fields)
-    payload = {"data": papers_data, "count": len(papers_data)}
+    papers_data = _serialize_items(papers.data, actual_fields)
+    payload = {
+        "data": papers_data,
+        "count": len(papers_data),
+        "total": papers.total,
+        "has_more": papers.has_more,
+    }
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 

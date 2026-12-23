@@ -426,19 +426,17 @@ class SearchFilters(BaseModel):
         citations and False do not narrow a search, so they are left out. The API
         reads openAccessPdf=false as "open access only".
         """
-        conditions = {
-            name: value
-            for name, value in self.model_dump(by_alias=True).items()
-            if value
-        }
-        return {
-            name: ",".join(value)
-            if isinstance(value, list)
-            else str(value).lower()
-            if value is True
-            else str(value)
-            for name, value in conditions.items()
-        }
+        params = {}
+        for name, value in self.model_dump(by_alias=True).items():
+            if not value:
+                continue
+            if isinstance(value, list):
+                params[name] = ",".join(value)
+            elif value is True:
+                params[name] = "true"
+            else:
+                params[name] = str(value)
+        return params
 
 
 class SearchQuery(BaseModel):
@@ -476,38 +474,20 @@ class ApiResponse(BaseModel):
 
 
 class PaginatedResponse(BaseModel, Generic[T]):
-    """Paginated API response."""
-
-    model_config = ConfigDict(extra="allow")
+    """One page of results, with what the API says about the rest."""
 
     data: list[T]
-    total: int
     limit: int
     offset: int
+    total: int | None = None
     next_offset: int | None = Field(None, alias="next")
-    has_more_flag: bool | None = Field(default=None, alias="hasMore")
-
-    @model_validator(mode="before")
-    @classmethod
-    def transform_items_to_data(cls, data):
-        """Transform 'items' field to 'data' for backward compatibility."""
-        if isinstance(data, dict):
-            # If 'items' exists but 'data' doesn't, copy items to data
-            if "items" in data and "data" not in data:
-                data = data.copy()
-                data["data"] = data["items"]
-        return data
 
     @property
     def has_more(self) -> bool:
-        """Infer whether more results are available."""
-        if isinstance(self.has_more_flag, bool):
-            return self.has_more_flag
+        """Tell whether more results follow this page."""
         if self.next_offset is not None:
             return True
-        if self.total is None:
-            return False
-        return (self.offset + self.limit) < self.total
+        return self.total is not None and self.offset + self.limit < self.total
 
 
 # =============================================================================

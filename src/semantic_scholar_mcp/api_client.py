@@ -304,6 +304,19 @@ def _search_params(query: SearchQuery, fields: Fields) -> dict[str, Any]:
     }
 
 
+def _page(
+    items: list[T], data: dict[str, Any], offset: int, limit: int
+) -> PaginatedResponse[T]:
+    """Wrap one page of results with what the API says about the rest."""
+    return PaginatedResponse[T](
+        data=items,
+        total=data.get("total"),
+        next=data.get("next"),
+        offset=offset,
+        limit=limit,
+    )
+
+
 def _reason(response: httpx.Response) -> str:
     """Return what the API said about a request it refused."""
     try:
@@ -622,12 +635,7 @@ class SemanticScholarClient:
 
         # Parse response - API returns items in 'data' field
         papers = [Paper(**paper_data) for paper_data in data.get("data", [])]
-        response = PaginatedResponse[Paper](
-            data=papers,
-            total=data.get("total", 0),
-            offset=query.offset,
-            limit=query.limit,
-        )
+        response = _page(papers, data, query.offset, query.limit)
 
         # Cache result
         if self.cache:
@@ -711,19 +719,13 @@ class SemanticScholarClient:
             "GET", f"/paper/{paper_id}/citations", params=params
         )
 
-        # Extract citingPaper from nested response structure
-        citations = []
-        for cite_data in data.get("data", []):
-            citing_paper = cite_data.get("citingPaper", {})
-            if citing_paper and citing_paper.get("paperId"):
-                citations.append(Citation(**citing_paper))
+        citations = [
+            Citation(**link)
+            for link in data.get("data", [])
+            if (link.get("citingPaper") or {}).get("paperId")
+        ]
 
-        return PaginatedResponse[Citation](
-            data=citations,
-            total=data.get("total", len(citations)),
-            offset=offset,
-            limit=limit,
-        )
+        return _page(citations, data, offset, limit)
 
     async def get_paper_references(
         self,
@@ -753,19 +755,13 @@ class SemanticScholarClient:
             "GET", f"/paper/{paper_id}/references", params=params
         )
 
-        # Extract citedPaper from nested response structure
-        references = []
-        for ref_data in data.get("data", []):
-            cited_paper = ref_data.get("citedPaper", {})
-            if cited_paper and cited_paper.get("paperId"):
-                references.append(Reference(**cited_paper))
+        references = [
+            Reference(**link)
+            for link in data.get("data", [])
+            if (link.get("citedPaper") or {}).get("paperId")
+        ]
 
-        return PaginatedResponse[Reference](
-            data=references,
-            total=data.get("total", len(references)),
-            offset=offset,
-            limit=limit,
-        )
+        return _page(references, data, offset, limit)
 
     async def get_paper_authors(
         self,
@@ -788,12 +784,7 @@ class SemanticScholarClient:
 
         authors = [Author(**author_data) for author_data in data.get("data", [])]
 
-        return PaginatedResponse[Author](
-            data=authors,
-            total=data.get("total", 0),
-            offset=offset,
-            limit=limit,
-        )
+        return _page(authors, data, offset, limit)
 
     async def batch_get_papers(
         self, paper_ids: list[PaperId], fields: Fields | None = None
@@ -893,9 +884,7 @@ class SemanticScholarClient:
 
         papers = [Paper(**paper_data) for paper_data in data.get("data", [])]
 
-        return PaginatedResponse[Paper](
-            data=papers, total=data.get("total", 0), offset=offset, limit=limit
-        )
+        return _page(papers, data, offset, limit)
 
     async def search_authors(
         self, query: str, fields: Fields | None = None, offset: int = 0, limit: int = 10
@@ -916,9 +905,7 @@ class SemanticScholarClient:
 
         authors = [Author(**author_data) for author_data in data.get("data", [])]
 
-        return PaginatedResponse[Author](
-            data=authors, total=data.get("total", 0), offset=offset, limit=limit
-        )
+        return _page(authors, data, offset, limit)
 
     async def get_recommendations_for_paper(
         self, paper_id: PaperId, fields: Fields | None = None, limit: int = 10
@@ -995,8 +982,8 @@ class SemanticScholarClient:
         fields: Fields | None = None,
         filters: SearchFilters | None = None,
         sort: str | None = None,
-    ) -> list[Paper]:
-        """Bulk search papers with advanced filtering."""
+    ) -> PaginatedResponse[Paper]:
+        """Return the first 1,000 papers that match, and how many match in all."""
         params = {
             "query": query,
             "fields": ",".join(fields or BASIC_PAPER_FIELDS),
@@ -1006,7 +993,9 @@ class SemanticScholarClient:
             params["sort"] = sort
 
         data = await self._make_request("GET", "/paper/search/bulk", params=params)
-        return [Paper(**paper_data) for paper_data in data.get("data", [])]
+        papers = [Paper(**paper_data) for paper_data in data.get("data", [])]
+
+        return _page(papers, data, offset=0, limit=1000)
 
     async def search_papers_match(
         self, title: str, fields: Fields | None = None
@@ -1187,12 +1176,7 @@ class SemanticScholarClient:
         data = await self._make_request("GET", "/paper/search", params=params)
         papers = [Paper(**paper_data) for paper_data in data.get("data", [])]
 
-        return PaginatedResponse[Paper](
-            data=papers,
-            total=data.get("total", 0),
-            offset=query.offset,
-            limit=query.limit,
-        )
+        return _page(papers, data, query.offset, query.limit)
 
     async def get_incremental_dataset_updates(
         self, start_release_id: str, end_release_id: str, dataset_name: str

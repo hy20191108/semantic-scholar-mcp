@@ -1,9 +1,10 @@
 """What every tool promises to the AI agent that calls it.
 
-An agent cannot see the request behind an answer. If a condition is dropped, the
-answer still looks valid. So a tool either honors everything it is given, or
-refuses at once and says why. The tests read the arguments from the tools
-themselves, so a new argument is covered as soon as it is added.
+An agent cannot see the request behind an answer. If a condition is dropped, or a
+value is made up, the answer still looks valid. So a tool either honors everything
+it is given, or refuses at once and says why. Its answer says what the API said and
+nothing more. The tests read the arguments from the tools themselves, so a new
+argument is covered as soon as it is added.
 """
 
 import asyncio
@@ -102,6 +103,33 @@ OPTIONAL_ARGUMENTS = [
 ]
 
 
+# What the API says, and the only things an answer may say.
+PAPER = {"paperId": "p1", "title": "T", "authors": [{"authorId": "1", "name": "N"}]}
+AUTHOR = {"authorId": "1", "name": "N"}
+ANSWERED_AUTHOR = {"author_id": "1", "name": "N"}
+ANSWERED_PAPER = {"paper_id": "p1", "title": "T", "authors": [ANSWERED_AUTHOR]}
+PAPER_ANSWERS = {
+    "search_papers": {"data": [PAPER]},
+    "get_paper": PAPER,
+    "get_paper_citations": {"data": [{"citingPaper": PAPER}]},
+    "get_paper_references": {"data": [{"citedPaper": PAPER}]},
+    "get_author_papers": {"data": [PAPER]},
+    "get_recommendations_for_paper": {"recommendedPapers": [PAPER]},
+    "get_recommendations_batch": {"recommendedPapers": [PAPER]},
+    "batch_get_papers": [PAPER],
+    "bulk_search_papers": {"data": [PAPER]},
+    "search_papers_match": {"data": [PAPER]},
+    "get_paper_with_embeddings": PAPER,
+    "search_papers_with_embeddings": {"data": [PAPER]},
+}
+AUTHOR_ANSWERS = {
+    "get_paper_authors": {"data": [AUTHOR]},
+    "get_author": AUTHOR,
+    "search_authors": {"data": [AUTHOR]},
+    "batch_get_authors": [AUTHOR],
+}
+
+
 class Outside:
     """Stand in for the network and the clock, and record how they are used."""
 
@@ -109,11 +137,11 @@ class Outside:
         self.requests = []
         self.waits = []
         self.status = 200
+        self.body = {"paperId": "p1", "title": "T", "authorId": "1", "name": "N"}
 
     async def answer(self, _client, request, **_kwargs):
         self.requests.append((request.method, str(request.url), request.content))
-        body = {"paperId": "p1", "title": "T", "authorId": "1", "name": "N"}
-        return httpx.Response(self.status, json=body, request=request)
+        return httpx.Response(self.status, json=self.body, request=request)
 
     async def convert_pdf(self, **kwargs):
         self.requests.append(
@@ -224,6 +252,121 @@ async def test_missing_paper_is_asked_for_once(outside):
     assert "not found" in answer["error"]["message"]
     assert len(outside.requests) == 1
     assert not outside.waits
+
+
+async def test_refused_requests_say_why_and_do_not_block_the_next_one(outside):
+    outside.status = 400
+    outside.body = {"error": "Unrecognized or unsupported fields: [nosuch]"}
+    for _ in range(10):
+        answer = json.loads(await call("get_paper", paper_id="p1", fields=["nosuch"]))
+        assert "unsupported fields: [nosuch]" in answer["error"]["message"]
+
+    outside.status = 200
+    outside.body = {"paperId": "p1", "title": "T"}
+    answer = json.loads(await call("get_paper", paper_id="p1"))
+    assert "error" not in answer
+
+
+@pytest.mark.parametrize(
+    ("fields", "answered"),
+    [
+        (["title"], {"title": "T"}),
+        (["citationCount"], {"citation_count": 3}),
+        (["externalIds"], {"external_ids": {"DOI": "10.1/x"}}),
+        (["externalIds.DOI"], {"external_ids": {"DOI": "10.1/x"}}),
+        (["authors.authorId"], {"authors": {"author_id": ["a1"]}}),
+        (["authors", "authors.name"], {"authors": [{"author_id": "a1", "name": "N"}]}),
+        (["journal"], {"journal": None}),
+    ],
+)
+async def test_every_requested_field_is_in_the_answer(outside, fields, answered):
+    paper = {
+        "title": "T",
+        "citationCount": 3,
+        "externalIds": {"DOI": "10.1/x"},
+        "authors": [{"authorId": "a1", "name": "N"}],
+        "journal": None,
+    }
+    # The API always returns paperId, and only the requested fields besides it.
+    names = {field.split(".")[0] for field in fields}
+    found = {"paperId": "p1", **{name: paper[name] for name in names}}
+    outside.body = {"data": [found], "total": 1}
+
+    answer = json.loads(await call("search_papers", query="eye", fields=fields))
+
+    assert answer["data"] == [{"paper_id": "p1", **answered}]
+
+
+@pytest.mark.parametrize(
+    ("argument", "name", "other_paper"),
+    [
+        ("include_citations", "citations", "citingPaper"),
+        ("include_references", "references", "citedPaper"),
+    ],
+)
+async def test_included_papers_come_with_the_requested_fields(
+    outside, argument, name, other_paper
+):
+    link = {other_paper: {"paperId": "p2"}}
+    outside.body = {"paperId": "p1", "title": "T", "data": [link]}
+
+    answer = json.loads(
+        await call("get_paper", paper_id="p1", fields=["title"], **{argument: True})
+    )
+
+    assert answer["data"] == {
+        "paper_id": "p1",
+        "title": "T",
+        name: [{"paper_id": "p2"}],
+    }
+
+
+@pytest.mark.parametrize(
+    ("tool", "body"), [*PAPER_ANSWERS.items(), *AUTHOR_ANSWERS.items()]
+)
+async def test_an_answer_says_only_what_the_api_said(outside, tool, body):
+    outside.body = body
+
+    answer = json.loads(await call(tool, **CALLS[tool]))["data"]
+
+    expected = ANSWERED_PAPER if tool in PAPER_ANSWERS else ANSWERED_AUTHOR
+    assert answer in (expected, [expected])
+
+
+@pytest.mark.parametrize(
+    ("tool", "other_paper"),
+    [("get_paper_citations", "citingPaper"), ("get_paper_references", "citedPaper")],
+)
+async def test_a_citation_keeps_what_the_api_said_about_it(outside, tool, other_paper):
+    link = {"isInfluential": True, "contexts": ["As shown in [1]"]}
+    outside.body = {"data": [{**link, other_paper: {"paperId": "p2"}}]}
+
+    answer = json.loads(await call(tool, paper_id="p1"))
+
+    assert answer["data"] == [
+        {"paper_id": "p2", "is_influential": True, "contexts": ["As shown in [1]"]}
+    ]
+
+
+@pytest.mark.parametrize(
+    "tool", [tool for tool in CALLS if "offset" in TOOLS[tool].get("properties", {})]
+)
+async def test_the_api_decides_whether_more_results_follow(outside, tool):
+    outside.body = {"data": [], "offset": 0, "next": 100}
+    first = json.loads(await call(tool, **CALLS[tool]))
+    outside.body = {"data": [], "offset": 100}
+    last = json.loads(await call(tool, **CALLS[tool], offset=100))
+
+    assert (first["has_more"], last["has_more"]) == (True, False)
+    assert first["total"] is None  # The API did not count them.
+
+
+async def test_bulk_search_says_how_many_papers_match(outside):
+    outside.body = {"data": [PAPER], "total": 5000, "token": "next page"}
+
+    answer = json.loads(await call("bulk_search_papers", query="eye tracking"))
+
+    assert (answer["count"], answer["total"]) == (1, 5000)
 
 
 async def test_only_the_client_retries_a_busy_api(outside):
