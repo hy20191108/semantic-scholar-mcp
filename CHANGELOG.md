@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 ### Security
 
 - The memory tools accepted a name such as `../../notes`, so they could read, change and
@@ -50,5 +52,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - The server did not start with mcp 2.0.
 
-[Unreleased]: https://github.com/hy20191108/semantic-scholar-mcp/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/hy20191108/semantic-scholar-mcp/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/hy20191108/semantic-scholar-mcp/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/hy20191108/semantic-scholar-mcp/releases/tag/v0.4.1
