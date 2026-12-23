@@ -166,14 +166,17 @@ class Paper(BaseModel):
             return str(v)
         return v
 
-    # Basic information
-    title: str
+    # Basic information. The API always returns paperId, and the title only when
+    # it is among the requested fields.
+    title: str | None = None
 
     @field_validator("title")
     @classmethod
     def validate_title(cls, v):
-        """Validate paper title is not empty."""
-        if not v or not v.strip():
+        """Validate that a returned title is not empty."""
+        if v is None:
+            return None
+        if not v.strip():
             raise ValueError("Paper title cannot be empty")
         return v.strip()
 
@@ -405,7 +408,9 @@ class Reference(BaseModel):
 
 
 class SearchFilters(BaseModel):
-    """Search filters for paper queries."""
+    """Conditions that narrow a paper search. The aliases are the API names."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     year_range: str | None = Field(None, alias="year")
     fields_of_study: list[str] | None = Field(None, alias="fieldsOfStudy")
@@ -414,6 +419,27 @@ class SearchFilters(BaseModel):
     min_citation_count: int | None = Field(None, alias="minCitationCount")
     open_access_pdf: bool | None = Field(None, alias="openAccessPdf")
 
+    def to_params(self) -> dict[str, str]:
+        """Render the conditions as query parameters.
+
+        Ensures every condition that is set is in the result. An empty list, zero
+        citations and False do not narrow a search, so they are left out. The API
+        reads openAccessPdf=false as "open access only".
+        """
+        conditions = {
+            name: value
+            for name, value in self.model_dump(by_alias=True).items()
+            if value
+        }
+        return {
+            name: ",".join(value)
+            if isinstance(value, list)
+            else str(value).lower()
+            if value is True
+            else str(value)
+            for name, value in conditions.items()
+        }
+
 
 class SearchQuery(BaseModel):
     """Search query with filters and parameters."""
@@ -421,9 +447,7 @@ class SearchQuery(BaseModel):
     query: str
     limit: int = 10
     offset: int = 0
-    fields: list[str] | None = None
-    sort: str | None = None
-    filters: SearchFilters | None = None
+    filters: SearchFilters = Field(default_factory=SearchFilters)
 
 
 class SearchResult(BaseModel):

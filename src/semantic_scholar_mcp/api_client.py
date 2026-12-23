@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, TypeVar
+from urllib.parse import urlencode
 
 import httpx
 
@@ -15,6 +16,7 @@ from core.config import (
     RetryConfig,
 )
 from core.exceptions import (
+    APIError,
     CircuitBreakerError,
     NetworkError,
     NotFoundError,
@@ -48,6 +50,7 @@ from .models import (
     PaginatedResponse,
     Paper,
     Reference,
+    SearchFilters,
     SearchQuery,
 )
 
@@ -285,6 +288,31 @@ class ExponentialBackoffRetryStrategy:
         return delay
 
 
+def _cache_key(path: str, params: dict[str, Any]) -> str:
+    """Build the key from the request itself, so no condition can be left out."""
+    return f"{path}?{urlencode(sorted(params.items()))}"
+
+
+def _search_params(query: SearchQuery, fields: Fields) -> dict[str, Any]:
+    """Render a search as the parameters of /paper/search."""
+    return {
+        "query": query.query,
+        "fields": ",".join(fields),
+        "limit": query.limit,
+        "offset": query.offset,
+        **query.filters.to_params(),
+    }
+
+
+def _reason(response: httpx.Response) -> str:
+    """Return what the API said about a request it refused."""
+    try:
+        body = response.json()
+    except ValueError:
+        return response.text
+    return str(body.get("error") or body.get("message") or body)
+
+
 class SemanticScholarClient:
     """Enterprise-grade Semantic Scholar API client."""
 
@@ -497,7 +525,14 @@ class SemanticScholarClient:
                             service_name="SemanticScholar",
                         )
 
-                    response.raise_for_status()
+                    # The request is wrong, not the service. Asking again would not
+                    # help, so pass on the reason the API gives.
+                    if response.status_code >= 400:
+                        raise APIError(
+                            f"Semantic Scholar refused the request: "
+                            f"{_reason(response)}",
+                            status_code=response.status_code,
+                        )
 
                     data = response.json()
 
@@ -570,34 +605,17 @@ class SemanticScholarClient:
         if not query.query.strip():
             raise ValidationError("Search query cannot be empty", field="query")
 
+        # Prepare request
+        fields = fields or self.config.semantic_scholar.default_fields
+        params = _search_params(query, fields)
+
         # Use cache if available
-        cache_key = f"search:{query.query}:{query.offset}:{query.limit}"
+        cache_key = _cache_key("/paper/search", params)
         if self.cache:
             cached = await self.cache.get(cache_key)
             if cached:
                 self.logger.debug("Cache hit for search", query=query.query)
                 return cached
-
-        # Prepare request
-        fields = fields or self.config.semantic_scholar.default_fields
-        params = {
-            "query": query.query,
-            "fields": ",".join(fields),
-            "limit": query.limit,
-            "offset": query.offset,
-        }
-
-        if query.sort:
-            params["sort"] = query.sort
-
-        # Apply filters
-        if query.filters:
-            if query.filters.year_range:
-                params["year"] = str(query.filters.year_range)
-            if query.filters.fields_of_study:
-                params["fieldsOfStudy"] = ",".join(query.filters.fields_of_study)
-            if query.filters.open_access_pdf:
-                params["openAccessPdf"] = "true"
 
         # Make request
         data = await self._make_request("GET", "/paper/search", params=params)
@@ -633,16 +651,16 @@ class SemanticScholarClient:
                 field="paper_id",
             )
 
+        # Prepare request
+        fields = fields or DETAILED_PAPER_FIELDS
+        params = {"fields": ",".join(fields)}
+
         # Use cache
-        cache_key = f"paper:{paper_id}"
+        cache_key = _cache_key(f"/paper/{paper_id}", params)
         if self.cache and not (include_citations or include_references):
             cached = await self.cache.get(cache_key)
             if cached:
                 return cached
-
-        # Prepare request
-        fields = fields or DETAILED_PAPER_FIELDS
-        params = {"fields": ",".join(fields)}
 
         # Make request
         data = await self._make_request("GET", f"/paper/{paper_id}", params=params)
@@ -835,16 +853,16 @@ class SemanticScholarClient:
         if not author_id:
             raise ValidationError("Author ID cannot be empty", field="author_id")
 
+        # Prepare request
+        fields = fields or AUTHOR_FIELDS
+        params = {"fields": ",".join(fields)}
+
         # Use cache
-        cache_key = f"author:{author_id}"
+        cache_key = _cache_key(f"/author/{author_id}", params)
         if self.cache:
             cached = await self.cache.get(cache_key)
             if cached:
                 return cached
-
-        # Prepare request
-        fields = fields or AUTHOR_FIELDS
-        params = {"fields": ",".join(fields)}
 
         # Make request
         data = await self._make_request("GET", f"/author/{author_id}", params=params)
@@ -975,80 +993,35 @@ class SemanticScholarClient:
         self,
         query: str,
         fields: Fields | None = None,
-        publication_types: list[str] | None = None,
-        fields_of_study: list[str] | None = None,
-        year_range: str | None = None,
-        venue: str | None = None,
-        min_citation_count: int | None = None,
-        open_access_pdf: bool | None = None,
+        filters: SearchFilters | None = None,
         sort: str | None = None,
-        **kwargs,
     ) -> list[Paper]:
-        """Bulk search papers with advanced filtering (unlimited results)."""
-        fields = fields or BASIC_PAPER_FIELDS
+        """Bulk search papers with advanced filtering."""
         params = {
             "query": query,
-            "fields": ",".join(fields),
+            "fields": ",".join(fields or BASIC_PAPER_FIELDS),
+            **(filters or SearchFilters()).to_params(),
         }
-
-        # Map filter parameters correctly
-        if publication_types:
-            params["publicationTypes"] = (
-                ",".join(publication_types)
-                if isinstance(publication_types, list)
-                else publication_types
-            )
-        if fields_of_study:
-            params["fieldsOfStudy"] = (
-                ",".join(fields_of_study)
-                if isinstance(fields_of_study, list)
-                else fields_of_study
-            )
-        if year_range:
-            params["year"] = year_range
-        if venue:
-            params["venue"] = venue
-        if min_citation_count:
-            params["minCitationCount"] = str(min_citation_count)
-        if open_access_pdf is not None:
-            params["openAccessPdf"] = str(open_access_pdf).lower()
         if sort:
             params["sort"] = sort
 
-        # Handle additional kwargs but skip 'limit' as it's not supported by
-        # bulk endpoint
-        for key, value in kwargs.items():
-            if key != "limit" and value is not None:
-                params[key] = value
-
         data = await self._make_request("GET", "/paper/search/bulk", params=params)
-
-        # Handle response format variations
-        if isinstance(data, dict) and "data" in data:
-            return [Paper(**paper_data) for paper_data in data["data"]]
-        if isinstance(data, list):
-            return [Paper(**paper_data) for paper_data in data]
-        return []
+        return [Paper(**paper_data) for paper_data in data.get("data", [])]
 
     async def search_papers_match(
-        self, title: str, fields: Fields | None = None, limit: int = 10
+        self, title: str, fields: Fields | None = None
     ) -> PaginatedResponse[Paper]:
-        """Search papers by title matching.
+        """Find the paper whose title is closest to the given one.
 
         Args:
             title: Paper title to search for
             fields: Optional list of fields to include
-            limit: Maximum number of results (default: 10)
 
         Returns:
             Paginated response with matched papers
         """
         fields = fields or BASIC_PAPER_FIELDS
-        params = {
-            "query": title,
-            "fields": ",".join(fields),
-            "limit": limit,
-        }
+        params = {"query": title, "fields": ",".join(fields)}
 
         data = await self._make_request("GET", "/paper/search/match", params=params)
 
@@ -1069,58 +1042,48 @@ class SemanticScholarClient:
 
         return PaginatedResponse[Paper](
             data=papers,
-            total=data.get("total", len(papers)),
-            offset=data.get("offset", 0),
-            limit=limit,
+            total=len(papers),
+            offset=0,
+            limit=1,
         )
 
-    async def autocomplete_query(self, query: str, limit: int = 10) -> list[str]:
-        """Get query autocompletion suggestions."""
-        params = {"query": query, "limit": limit}
-
-        data = await self._make_request("GET", "/paper/autocomplete", params=params)
-        return data.get("suggestions", [])
+    async def autocomplete_query(self, query: str) -> list[str]:
+        """Return the titles of papers that complete a partial query."""
+        data = await self._make_request(
+            "GET", "/paper/autocomplete", params={"query": query}
+        )
+        return [match["title"] for match in data.get("matches", [])]
 
     async def search_snippets(
         self,
         query: str,
         snippet_fields: list[str] | None = None,
         limit: int = 10,
-        offset: int = 0,
-    ) -> PaginatedResponse[dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Search text snippets in papers.
 
         Args:
             query: Search query string
             snippet_fields: Optional snippet-specific fields
                 (e.g. ["snippet.text", "snippet.snippetKind"])
-            limit: Maximum number of results
-            offset: Offset for pagination
+            limit: Maximum number of results. The API has no further pages.
 
         Returns:
-            Paginated response with snippet data (paper info always included)
+            Snippets, each with its paper and score
 
         Note:
             Paper info (corpusId, title, authors, openAccessInfo) and score
             are always returned. The snippet_fields parameter only controls
             snippet-specific fields returned.
         """
-        params: dict[str, Any] = {
-            "query": query,
-            "limit": limit,
-            "offset": offset,
-        }
+        params: dict[str, Any] = {"query": query, "limit": limit}
 
         # Only add fields parameter if snippet-specific fields are provided
         if snippet_fields:
             params["fields"] = ",".join(snippet_fields)
 
         data = await self._make_request("GET", "/snippet/search", params=params)
-        snippets = data.get("data", [])
-
-        return PaginatedResponse[dict[str, Any]](
-            data=snippets, total=data.get("total", 0), offset=offset, limit=limit
-        )
+        return data.get("data", [])
 
     async def batch_get_authors(
         self, author_ids: list[AuthorId], fields: Fields | None = None
@@ -1219,26 +1182,7 @@ class SemanticScholarClient:
         embedding_fields = [f"embedding.{embedding_type}"]
         all_fields = list(base_fields) + embedding_fields
 
-        params = {
-            "query": query.query,
-            "fields": ",".join(all_fields),
-            "limit": query.limit,
-            "offset": query.offset,
-        }
-
-        if query.filters:
-            if query.filters.publication_types:
-                params["publicationTypes"] = ",".join(
-                    [pt.value for pt in query.filters.publication_types]
-                )
-            if query.filters.fields_of_study:
-                params["fieldsOfStudy"] = ",".join(query.filters.fields_of_study)
-            if query.filters.year_range:
-                params["year"] = str(query.filters.year_range)
-            if query.filters.min_citation_count:
-                params["minCitationCount"] = str(query.filters.min_citation_count)
-            if query.filters.open_access_only:
-                params["openAccessPdf"] = "true"
+        params = _search_params(query, all_fields)
 
         data = await self._make_request("GET", "/paper/search", params=params)
         papers = [Paper(**paper_data) for paper_data in data.get("data", [])]

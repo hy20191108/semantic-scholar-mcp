@@ -2,72 +2,7 @@
 
 from typing import Any
 
-from .models import PublicationType, SearchFilters
-
-
-def parse_year_range(year_range: str | None) -> tuple[int, int] | None:
-    """Parse year range string into start and end year tuple.
-
-    Args:
-        year_range: Year range string in format 'YYYY-YYYY' (e.g., '2020-2023')
-
-    Returns:
-        Tuple of (start_year, end_year) or None if invalid
-
-    Examples:
-        >>> parse_year_range('2020-2023')
-        (2020, 2023)
-        >>> parse_year_range('invalid')
-        None
-    """
-    if not year_range:
-        return None
-
-    if "-" in year_range:
-        parts = year_range.split("-")
-        if len(parts) == 2:
-            try:
-                start = int(parts[0])
-                end = int(parts[1])
-                return (start, end)
-            except ValueError:
-                return None
-
-    return None
-
-
-def create_search_filters(
-    publication_types: list[str] | None = None,
-    fields_of_study: list[str] | None = None,
-    year_range: str | None = None,
-    min_citation_count: int | None = None,
-    min_influential_citation_count: int | None = None,
-    venue_id: str | None = None,
-    open_access_only: bool = False,
-) -> SearchFilters | None:
-    """Create SearchFilters object from parameters."""
-    if not any(
-        [
-            publication_types,
-            fields_of_study,
-            year_range,
-            min_citation_count,
-            min_influential_citation_count,
-            venue_id,
-            open_access_only,
-        ]
-    ):
-        return None
-
-    return SearchFilters(
-        publication_types=[PublicationType(pt) for pt in (publication_types or [])],
-        fields_of_study=fields_of_study,
-        year_range=parse_year_range(year_range) if year_range else None,
-        min_citation_count=min_citation_count,
-        min_influential_citation_count=min_influential_citation_count,
-        venue_id=venue_id,
-        open_access_only=open_access_only,
-    )
+from .models import PublicationType
 
 
 def format_success_response(data: Any) -> dict[str, Any]:

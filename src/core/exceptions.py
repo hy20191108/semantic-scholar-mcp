@@ -583,48 +583,6 @@ class CircuitBreakerError(SemanticScholarMCPError):
         )
 
 
-class RetryExhaustedError(SemanticScholarMCPError):
-    """Raised when retry attempts are exhausted."""
-
-    def __init__(
-        self,
-        message: str = "Retry attempts exhausted",
-        max_retries: int | None = None,
-        last_error: Exception | None = None,
-        retry_history: list[dict[str, Any]] | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Initialize retry exhausted error.
-
-        Args:
-            message: Error message
-            max_retries: Maximum number of retries attempted
-            last_error: Last error that occurred
-            retry_history: History of retry attempts
-            **kwargs: Additional arguments for base exception
-        """
-        details = kwargs.pop("details", {})
-        kwargs.pop("error_code", None)  # Avoid duplicate error_code argument
-
-        if max_retries is not None:
-            details["max_retries"] = max_retries
-        if last_error:
-            details["last_error"] = {
-                "type": type(last_error).__name__,
-                "message": str(last_error),
-            }
-        if retry_history:
-            details["retry_history"] = retry_history
-
-        super().__init__(
-            message=message,
-            error_code=ErrorCode.INTERNAL_ERROR,
-            details=details,
-            inner_exception=last_error,
-            **kwargs,
-        )
-
-
 class MCPToolError(SemanticScholarMCPError):
     """Raised when MCP tool execution fails."""
 

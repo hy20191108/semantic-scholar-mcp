@@ -4,14 +4,13 @@ import asyncio
 import json
 import uuid
 from collections.abc import Callable
-from datetime import datetime, timezone
 from functools import wraps
+from inspect import isawaitable
 from typing import Any, TypeVar, cast
 
 from .exceptions import (
     MCPResourceError,
     MCPToolError,
-    RetryExhaustedError,
     SemanticScholarMCPError,
     create_error_response,
 )
@@ -29,109 +28,11 @@ T = TypeVar("T")
 logger = get_logger(__name__)
 
 
-class ErrorRecoveryStrategy:
-    """Strategy for handling and recovering from errors."""
-
-    def __init__(
-        self,
-        max_retries: int = 3,
-        retry_delay: float = 1.0,
-        exponential_backoff: bool = True,
-        recovery_actions: list[Callable] | None = None,
-    ):
-        """Initialize error recovery strategy.
-
-        Args:
-            max_retries: Maximum number of retry attempts
-            retry_delay: Base delay between retries (seconds)
-            exponential_backoff: Whether to use exponential backoff
-            recovery_actions: List of recovery actions to attempt
-        """
-        self.max_retries = max_retries
-        self.retry_delay = retry_delay
-        self.exponential_backoff = exponential_backoff
-        self.recovery_actions = recovery_actions or []
-
-    async def execute_with_retry(self, func: Callable, *args, **kwargs) -> Any:
-        """Execute function with retry logic.
-
-        Args:
-            func: Function to execute
-            *args: Function arguments
-            **kwargs: Function keyword arguments
-
-        Returns:
-            Function result
-
-        Raises:
-            RetryExhaustedError: When all retries are exhausted
-        """
-        retry_history = []
-        last_error = None
-
-        for attempt in range(self.max_retries + 1):
-            try:
-                if attempt > 0:
-                    delay = (
-                        self.retry_delay * (2 ** (attempt - 1))
-                        if self.exponential_backoff
-                        else self.retry_delay
-                    )
-                    logger.info(
-                        f"Retrying after {delay}s (attempt {attempt}/"
-                        f"{self.max_retries})"
-                    )
-                    await asyncio.sleep(delay)
-
-                result = (
-                    await func(*args, **kwargs)
-                    if asyncio.iscoroutinefunction(func)
-                    else func(*args, **kwargs)
-                )
-
-                if attempt > 0:
-                    logger.info(f"Retry succeeded on attempt {attempt}")
-
-                return result
-
-            except Exception as error:
-                last_error = error
-                retry_history.append(
-                    {
-                        "attempt": attempt,
-                        "error_type": type(error).__name__,
-                        "error_message": str(error),
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
-                    }
-                )
-
-                if attempt < self.max_retries:
-                    logger.warning(f"Attempt {attempt} failed: {error}")
-                    # Try recovery actions
-                    for recovery_action in self.recovery_actions:
-                        try:
-                            await recovery_action(error)
-                        except Exception as recovery_error:
-                            logger.warning(f"Recovery action failed: {recovery_error}")
-
-        raise RetryExhaustedError(
-            message=f"All {self.max_retries} retry attempts failed",
-            max_retries=self.max_retries,
-            last_error=last_error,
-            retry_history=retry_history,
-        )
-
-
 class MCPErrorHandler:
     """Comprehensive error handler for MCP operations."""
 
-    def __init__(self, recovery_strategy: ErrorRecoveryStrategy | None = None):
-        """Initialize MCP error handler.
-
-        Args:
-            recovery_strategy: Strategy for error recovery
-        """
-        self.recovery_strategy = recovery_strategy or ErrorRecoveryStrategy()
+    def __init__(self) -> None:
+        """Initialize MCP error handler."""
         self.error_metrics = {
             "total_errors": 0,
             "errors_by_type": {},
@@ -290,14 +191,15 @@ class MCPErrorHandler:
 
 def mcp_error_handler(
     error_handler: MCPErrorHandler | None = None,
-    recovery_strategy: ErrorRecoveryStrategy | None = None,
     tool_name: str | None = None,
 ):
-    """Decorator for MCP error handling.
+    """Return a failure to the caller as an answer that says why.
+
+    The tool runs once. SemanticScholarClient already repeats the requests that
+    are worth repeating, and a second layer would multiply them.
 
     Args:
         error_handler: Error handler instance
-        recovery_strategy: Recovery strategy
         tool_name: Name of the tool (auto-detected if not provided)
 
     Returns:
@@ -305,7 +207,7 @@ def mcp_error_handler(
     """
 
     def decorator(func: Callable[..., T]) -> Callable[..., T]:
-        handler = error_handler or MCPErrorHandler(recovery_strategy)
+        handler = error_handler or MCPErrorHandler()
         actual_tool_name = tool_name or func.__name__
 
         @wraps(func)
@@ -323,10 +225,9 @@ def mcp_error_handler(
             mcp_operation_var.set("tool_execution")
 
             try:
-                # Execute function with retry logic
-                result = await handler.recovery_strategy.execute_with_retry(
-                    func, *args, **kwargs
-                )
+                result = func(*args, **kwargs)
+                if isawaitable(result):
+                    result = await result
 
                 # Log successful execution
                 logger.info(f"Tool {actual_tool_name} executed successfully")
