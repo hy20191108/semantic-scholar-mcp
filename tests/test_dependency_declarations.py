@@ -32,18 +32,16 @@ def test_pymupdf_is_declared_for_direct_fitz_import() -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "supported", "first_unsupported"),
+    ("name", "supported", "broken"),
     [
         # server.py imports mcp.server.fastmcp, which mcp 2.0 removed.
         ("mcp", "1.12.3", "2.0.0"),
-        # pymupdf4llm 2.0 declares no dependencies, and it is the newest release
-        # that installs on Python 3.10; 1.x is the tested line.
+        # pymupdf4llm 2.0 declares no dependencies. The releases after it do.
         ("pymupdf4llm", "1.28.2", "2.0"),
+        ("pymupdf4llm", "2.3", "2.0"),
     ],
 )
-def test_dependency_excludes_unsupported_major(
-    name: str, supported: str, first_unsupported: str
-) -> None:
+def test_broken_releases_are_excluded(name: str, supported: str, broken: str) -> None:
     req = _requirements()[name]
     assert req.specifier.contains(supported)
-    assert not req.specifier.contains(first_unsupported, prereleases=True)
+    assert not req.specifier.contains(broken, prereleases=True)

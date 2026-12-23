@@ -4,6 +4,8 @@
 
 Semantic Scholar MCP includes a built-in web dashboard for monitoring and analytics, inspired by Serena's architecture. The dashboard provides real-time insights into tool usage, search analytics, performance metrics, and server health.
 
+> Note: The dashboard is disabled by default. Enable it explicitly via `DASHBOARD__ENABLED=true`.
+
 ## Features
 
 ### 📊 Dashboard Sections

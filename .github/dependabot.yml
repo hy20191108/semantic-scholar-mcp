@@ -1,43 +1,24 @@
 version: 2
 updates:
-  # Python dependencies
-  - package-ecosystem: "pip"
+  # One pull request a month for each ecosystem.
+  - package-ecosystem: "uv"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:00"
-    open-pull-requests-limit: 10
-    reviewers:
-      - "hy20191108"
-    labels:
-      - "dependencies"
-      - "python"
+      interval: "monthly"
+    groups:
+      python:
+        patterns: ["*"]
     commit-message:
       prefix: "chore"
       include: "scope"
-    groups:
-      development-dependencies:
-        patterns:
-          - "pytest*"
-          - "black"
-          - "ruff"
-          - "mypy"
-          - "coverage*"
-      
-  # GitHub Actions
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:00"
-    open-pull-requests-limit: 5
-    reviewers:
-      - "hy20191108"
-    labels:
-      - "dependencies"
-      - "github-actions"
+      interval: "monthly"
+    groups:
+      github-actions:
+        patterns: ["*"]
     commit-message:
       prefix: "ci"
       include: "scope"
