@@ -620,7 +620,7 @@ def _persist_processed_paper(
         f"- Venue: {paper.venue or 'Unknown'} ({paper.year or 'N/A'})",
         "",
         "## TL;DR",
-        paper.tldr.text if paper.tldr else "Not available.",
+        (paper.tldr and paper.tldr.text) or "Not available.",
         "",
         "## Markdown Preview",
         markdown_text[: pdf_config.chunk_preview_length],
