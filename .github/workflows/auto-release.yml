@@ -11,66 +11,24 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Extract version from tag
-        id: version
+      - name: Take the notes of this version from the changelog
         run: |
-          TAG_NAME=${GITHUB_REF#refs/tags/}
-          VERSION=${TAG_NAME#v}
-          echo "tag_name=$TAG_NAME" >> $GITHUB_OUTPUT
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          awk -v heading="## [${GITHUB_REF_NAME#v}]" '
+            index($0, heading) == 1 { found = 1; next }
+            /^## \[/ { found = 0 }
+            found' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md has no notes for $GITHUB_REF_NAME"; exit 1; }
 
-      - name: Generate release notes
-        id: notes
-        run: |
-          cat > release_notes.md <<EOF
-          ## Release ${{ steps.version.outputs.version }}
+      - name: Create the release
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
 
-          ### What's Changed
-
-          This release includes:
-          - Simplified version management (manual versioning)
-          - Streamlined GitHub Actions workflows
-          - Updated documentation for uv-based development
-          - Improved release process clarity
-
-          ### Installation
-
-          \`\`\`bash
-          # Using uvx (recommended)
-          uvx semantic-scholar-mcp
-
-          # Or using pip
-          pip install semantic-scholar-mcp
-          \`\`\`
-
-          ### Documentation
-
-          - [User Guide](https://github.com/hy20191108/semantic-scholar-mcp#readme)
-          - [Release Process](https://github.com/hy20191108/semantic-scholar-mcp/blob/main/docs/RELEASE_PROCESS.md)
-          - [Developer Guide](https://github.com/hy20191108/semantic-scholar-mcp/blob/main/docs/DEVELOPER_GUIDE.md)
-
-          ### Full Changelog
-
-          **Full Changelog**: https://github.com/hy20191108/semantic-scholar-mcp/compare/v0.2.5...${{ steps.version.outputs.tag_name }}
-          EOF
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ steps.version.outputs.tag_name }}
-          name: Release ${{ steps.version.outputs.version }}
-          body_path: release_notes.md
-          draft: false
-          prerelease: false
-          generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Release created
-        run: |
-          echo "✅ GitHub Release created: ${{ steps.version.outputs.tag_name }}"
-          echo "🚀 PyPI publish will be triggered automatically"
+      # A release made with this token does not start other workflows.
+      - name: Publish to PyPI
+        run: gh workflow run release.yml --ref "$GITHUB_REF_NAME" -f tag_name="$GITHUB_REF_NAME"
