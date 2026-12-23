@@ -11,8 +11,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-import fitz
 import httpx
+import pymupdf
 import pymupdf4llm
 from httpx import HTTPStatusError
 
@@ -343,7 +343,7 @@ def _make_serializable(obj: Any) -> Any:
     if isinstance(obj, list):
         return [_make_serializable(i) for i in obj]
     # Type-safe check for pymupdf Rect objects
-    if isinstance(obj, fitz.Rect | fitz.IRect):
+    if isinstance(obj, pymupdf.Rect | pymupdf.IRect):
         return [obj.x0, obj.y0, obj.x1, obj.y1]
     return obj
 
@@ -587,7 +587,7 @@ def _convert_pdf_to_chunks(
     conversion_kwargs: dict[str, Any],
 ) -> list[dict[str, Any]]:
     """Wrapper to execute PyMuPDF4LLM conversion."""
-    return pymupdf4llm.to_markdown(str(pdf_path), **conversion_kwargs)  # type: ignore[return-value]
+    return pymupdf4llm.to_markdown(str(pdf_path), **conversion_kwargs)
 
 
 def _persist_processed_paper(
@@ -620,7 +620,7 @@ def _persist_processed_paper(
         f"- Venue: {paper.venue or 'Unknown'} ({paper.year or 'N/A'})",
         "",
         "## TL;DR",
-        paper.tldr.text if paper.tldr else "Not available.",
+        (paper.tldr and paper.tldr.text) or "Not available.",
         "",
         "## Markdown Preview",
         markdown_text[: pdf_config.chunk_preview_length],

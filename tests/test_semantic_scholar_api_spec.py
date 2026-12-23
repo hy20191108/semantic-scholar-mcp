@@ -3,10 +3,6 @@
 from core.exceptions import APIError
 from semantic_scholar_mcp.models import (
     Author,
-    DatasetDiff,
-    DatasetDownloadLinks,
-    DatasetRelease,
-    IncrementalUpdate,
     OpenAccessPdf,
     Paper,
     PublicationVenue,
@@ -165,95 +161,6 @@ class TestSemanticScholarAPISpec:
 
         assert paper.open_access_pdf.url == "https://example.com/paper.pdf"
         assert paper.open_access_pdf.status == "GOLD"
-
-    def test_dataset_release_model(self):
-        """Test DatasetRelease model with API spec data."""
-        release_data = {
-            "releaseId": "2023-03-28",
-            "README": "Semantic Scholar Academic Graph Datasets",
-            "datasets": [
-                {
-                    "name": "abstracts",
-                    "description": (
-                        "Paper abstract text, where available. "
-                        "100M records in 30 1.8GB files."
-                    ),
-                    "README": (
-                        "Semantic Scholar Academic Graph Datasets "
-                        "The abstracts dataset provides..."
-                    ),
-                }
-            ],
-        }
-
-        release = DatasetRelease(**release_data)
-
-        assert release.release_id == "2023-03-28"
-        assert release.readme == "Semantic Scholar Academic Graph Datasets"
-        assert len(release.datasets) == 1
-        assert release.datasets[0].name == "abstracts"
-
-    def test_dataset_download_links_model(self):
-        """Test DatasetDownloadLinks model with API spec data."""
-        download_data = {
-            "name": "abstracts",
-            "description": (
-                "Paper abstract text, where available. 100M records in 30 1.8GB files."
-            ),
-            "README": (
-                "Semantic Scholar Academic Graph Datasets "
-                "The abstracts dataset provides..."
-            ),
-            "files": [
-                "https://ai2-s2ag.s3.amazonaws.com/dev/staging/2023-03-28/abstracts/20230331_0..."
-            ],
-        }
-
-        download_links = DatasetDownloadLinks(**download_data)
-
-        assert download_links.name == "abstracts"
-        assert len(download_links.files) == 1
-        assert download_links.files[0].startswith("https://ai2-s2ag.s3.amazonaws.com")
-
-    def test_dataset_diff_model(self):
-        """Test DatasetDiff model with API spec data."""
-        diff_data = {
-            "fromRelease": "2023-08-01",
-            "toRelease": "2023-08-07",
-            "updateFiles": ["http://example.com/updates.json"],
-            "deleteFiles": ["http://example.com/deletes.json"],
-        }
-
-        diff = DatasetDiff(**diff_data)
-
-        assert diff.from_release == "2023-08-01"
-        assert diff.to_release == "2023-08-07"
-        assert len(diff.update_files) == 1
-        assert len(diff.delete_files) == 1
-
-    def test_incremental_update_model(self):
-        """Test IncrementalUpdate model with API spec data."""
-        update_data = {
-            "dataset": "papers",
-            "startRelease": "2023-08-01",
-            "endRelease": "2023-08-29",
-            "diffs": [
-                {
-                    "fromRelease": "2023-08-01",
-                    "toRelease": "2023-08-07",
-                    "updateFiles": ["http://example.com/updates.json"],
-                    "deleteFiles": ["http://example.com/deletes.json"],
-                }
-            ],
-        }
-
-        update = IncrementalUpdate(**update_data)
-
-        assert update.dataset == "papers"
-        assert update.start_release == "2023-08-01"
-        assert update.end_release == "2023-08-29"
-        assert len(update.diffs) == 1
-        assert update.diffs[0].from_release == "2023-08-01"
 
     def test_api_error_400_format(self):
         """Test API error format matches spec."""

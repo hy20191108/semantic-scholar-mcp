@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 
 import httpx
 
+from core.cache import InMemoryCache
 from core.config import (
     ApplicationConfig,
     RateLimitConfig,
@@ -24,12 +25,8 @@ from core.exceptions import (
     ServiceUnavailableError,
     ValidationError,
 )
-from core.interfaces import (
-    ICache,
-    ILogger,
-    IMetricsCollector,
-)
 from core.logging import (
+    ContextLogger,
     RequestContext,
     get_logger,
     log_performance,
@@ -73,7 +70,7 @@ class CircuitBreaker:
         failure_threshold: int = 5,
         recovery_timeout: float = 60.0,
         expected_exception_types: list[type[Exception]] | None = None,
-        logger: ILogger | None = None,
+        logger: ContextLogger | None = None,
     ):
         self.failure_threshold = failure_threshold
         self.recovery_timeout = recovery_timeout
@@ -209,7 +206,7 @@ class CircuitBreaker:
 class TokenBucketRateLimiter:
     """Token bucket rate limiter implementation."""
 
-    def __init__(self, rate: float, burst: int, logger: ILogger | None = None):
+    def __init__(self, rate: float, burst: int, logger: ContextLogger | None = None):
         self.rate = rate  # Tokens per second
         self.burst = burst  # Maximum burst size
         self._tokens = float(burst)
@@ -339,23 +336,14 @@ class SemanticScholarClient:
         config: ApplicationConfig,
         rate_limit_config: RateLimitConfig | None = None,
         retry_config: RetryConfig | None = None,
-        logger: ILogger | None = None,
-        cache: ICache | None = None,
-        metrics: IMetricsCollector | None = None,
-        **legacy_kwargs,
+        logger: ContextLogger | None = None,
+        cache: InMemoryCache | None = None,
     ):
         self.config = config
         self.logger = logger or get_logger(__name__)
         self.cache = cache
-        self.metrics = metrics
         self._rate_limit_config = rate_limit_config
         self._retry_config = retry_config
-
-        if legacy_kwargs:
-            self.logger.debug(
-                "Ignoring deprecated SemanticScholarClient kwargs",
-                ignored_arguments=list(legacy_kwargs.keys()),
-            )
 
         # Initialize resilience components
         # Note: Using getattr() for defensive programming - ensures backward
@@ -457,7 +445,8 @@ class SemanticScholarClient:
         retry_count: int = 0,
     ) -> dict[str, Any]:
         """Make HTTP request with resilience patterns."""
-        if not self._client:
+        client = self._client
+        if client is None:
             raise RuntimeError("Client not initialized. Use async context manager.")
 
         # Rate limiting
@@ -499,7 +488,7 @@ class SemanticScholarClient:
                 )
 
                 try:
-                    response = await self._client.request(
+                    response = await client.request(
                         method=method, url=full_url, params=params, json=json
                     )
 
@@ -547,16 +536,7 @@ class SemanticScholarClient:
                             status_code=response.status_code,
                         )
 
-                    data = response.json()
-
-                    # Metrics
-                    if self.metrics:
-                        self.metrics.increment(
-                            "api_requests_total",
-                            tags={"method": method, "status": "success"},
-                        )
-
-                    return data
+                    return response.json()
 
                 except httpx.TimeoutException as e:
                     self.logger.error(
@@ -564,11 +544,6 @@ class SemanticScholarClient:
                         url=str(e.request.url) if e.request else None,
                         timeout=self.config.semantic_scholar.timeout,
                     )
-                    if self.metrics:
-                        self.metrics.increment(
-                            "api_requests_total",
-                            tags={"method": method, "status": "timeout"},
-                        )
                     raise NetworkError(
                         "Request timed out",
                         url=path,
@@ -577,11 +552,6 @@ class SemanticScholarClient:
 
                 except httpx.NetworkError as e:
                     self.logger.error("Network error", exception=e)
-                    if self.metrics:
-                        self.metrics.increment(
-                            "api_requests_total",
-                            tags={"method": method, "status": "network_error"},
-                        )
                     raise NetworkError("Network error occurred", url=path)
 
         # Execute with circuit breaker
@@ -769,7 +739,7 @@ class SemanticScholarClient:
         fields: Fields | None = None,
         limit: int = 100,
         offset: int = 0,
-    ) -> list[Author]:
+    ) -> PaginatedResponse[Author]:
         """Get paper authors."""
         fields = fields or AUTHOR_FIELDS
         params = {
@@ -1186,24 +1156,3 @@ class SemanticScholarClient:
             "GET",
             f"/datasets/v1/diffs/{start_release_id}/to/{end_release_id}/{dataset_name}",
         )
-
-    async def health_check(self) -> dict[str, Any]:
-        """Perform health check."""
-        try:
-            # Try a simple search
-            await self.search_papers(SearchQuery(query="test", limit=1))
-
-            return {
-                "status": "healthy",
-                "circuit_breaker": self.get_circuit_breaker_state(),
-                "rate_limiter": self.get_rate_limiter_status(),
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            }
-        except Exception as e:
-            return {
-                "status": "unhealthy",
-                "error": str(e),
-                "circuit_breaker": self.get_circuit_breaker_state(),
-                "rate_limiter": self.get_rate_limiter_status(),
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            }

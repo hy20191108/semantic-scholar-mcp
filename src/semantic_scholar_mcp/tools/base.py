@@ -5,7 +5,6 @@ This module provides the foundational tool infrastructure for the MCP server,
 following the Serena architecture pattern.
 """
 
-from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
@@ -13,7 +12,7 @@ if TYPE_CHECKING:
     from semantic_scholar_mcp.project import MemoriesManager, Project
 
 
-class Tool(ABC):
+class Tool:
     """
     Base class for all MCP tools (Serena-compliant).
 
@@ -74,63 +73,6 @@ class Tool(ABC):
             raise RuntimeError("No active project; please activate a project first")
 
         return project
-
-    def get_project_root(self) -> str:
-        """
-        Get the root directory of the active project.
-
-        Returns:
-            Project root path as string
-        """
-        return str(self.active_project.project_root)
-
-    @abstractmethod
-    def apply(self, **kwargs) -> str:
-        """
-        Execute the tool's operation.
-
-        This method must be implemented by subclasses.
-
-        Args:
-            **kwargs: Tool-specific parameters
-
-        Returns:
-            Result as string (Serena-style tool result)
-        """
-
-    @classmethod
-    def tool_name(cls) -> str:
-        """
-        Get the MCP tool name.
-
-        By default, converts class name from CamelCase to snake_case.
-        Can be overridden in subclasses.
-
-        Returns:
-            Tool name for MCP registration
-        """
-        # Convert CamelCase to snake_case
-        name = cls.__name__
-        # Remove "Tool" suffix if present
-        if name.endswith("Tool"):
-            name = name[:-4]
-
-        # Convert CamelCase to snake_case
-        import re
-
-        return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
-
-    @classmethod
-    def tool_description(cls) -> str:
-        """
-        Get the tool description for MCP.
-
-        Uses the class docstring by default.
-
-        Returns:
-            Tool description
-        """
-        return cls.__doc__ or ""
 
     def __repr__(self) -> str:
         """String representation of the tool."""

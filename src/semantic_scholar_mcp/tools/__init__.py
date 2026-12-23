@@ -36,21 +36,3 @@ __all__ = [
     # Memory tools (Phase 1)
     "WriteMemoryTool",
 ]
-
-# Tool registry for easy lookup
-MEMORY_TOOLS = [
-    WriteMemoryTool,
-    ReadMemoryTool,
-    ListMemoriesTool,
-    DeleteMemoryTool,
-    EditMemoryTool,
-]
-
-PROJECT_TOOLS = [
-    ActivateProjectTool,
-    ListProjectsTool,
-    CreateProjectTool,
-    GetCurrentConfigTool,
-]
-
-ALL_TOOLS = MEMORY_TOOLS + PROJECT_TOOLS

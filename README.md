@@ -93,6 +93,12 @@ Ask in natural language:
 - Download paper/author data
 - Get incremental updates
 
+## Documentation
+
+- [Dashboard](docs/DASHBOARD.md): see which tools were called, and the log
+- [Developer guide](docs/DEVELOPER_GUIDE.md): how the server works, and how to add a tool
+- [Changelog](CHANGELOG.md)
+
 ## License
 
 MIT License - see [LICENSE](LICENSE) for details.

@@ -109,5 +109,5 @@ jobs:
       - name: Run the tests with the newest dependencies
         run: >
           $RUN --with dist/*.whl --with pytest --with pytest-asyncio
-          --with pytest-cov --with pytest-mock --with respx
+          --with pytest-cov --with pytest-mock --with pytest-timeout --with respx
           pytest tests --no-cov

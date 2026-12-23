@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- The memory tools accepted a name such as `../../notes`, so they could read, change and
+  delete Markdown files outside the directory of the memories. They refuse such a name.
+- The dashboard, which has no password, listened on every network interface when it was
+  turned on. It listens on `127.0.0.1`, and `DASHBOARD__HOST` changes that.
+
 ### Changed
 
 - Tools refuse the arguments they do not know. They used to ignore them.
@@ -30,6 +37,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   more followed.
 - `fields=["citationCount"]` returned an empty answer.
 - A wrong argument took seconds and hid the reason.
+- `get_paper_fulltext` failed for a paper whose TL;DR has no text.
+- `read_memory` answered `success: true` for a memory that does not exist.
+- The dashboard never showed its statistics and its log, and did not count the calls of
+  an agent.
 - The server did not start on Python 3.10 with the newest pymupdf4llm
   ([#44](https://github.com/hy20191108/semantic-scholar-mcp/pull/44), by @haruyuki-oda).
 

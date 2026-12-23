@@ -18,6 +18,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 
 from core.exceptions import NotFoundError
 from semantic_scholar_mcp import pdf_processor, server
+from semantic_scholar_mcp.dashboard import DashboardStats
 
 SPECS = Path(__file__).parent.parent / "docs" / "api-specifications"
 TOOLS = {tool.name: tool.inputSchema for tool in asyncio.run(server.mcp.list_tools())}
@@ -432,3 +433,62 @@ async def test_part_of_the_fulltext_cannot_be_cut_from_chunks(outside):
 
     assert "markdown" in answer["error"]["message"]
     assert not outside.requests
+
+
+MEMORY_TOOLS = {
+    "write_memory": {"content": "changed"},
+    "read_memory": {},
+    "edit_memory": {"regex": "kept", "repl": "changed"},
+    "delete_memory": {},
+}
+
+
+@pytest.mark.parametrize("name", ["../outside", "folder/note", "/outside", ""])
+@pytest.mark.parametrize("tool", MEMORY_TOOLS)
+async def test_a_memory_name_cannot_leave_the_memories(outside, tmp_path, tool, name):
+    """The text of a paper may ask the agent for a file that is not a memory."""
+    await call("create_project", project_root=str(tmp_path), project_name="p")
+    other = tmp_path / ".semantic_scholar_mcp" / "outside.md"
+    other.write_text("kept")
+
+    answer = json.loads(await call(tool, memory_name=name, **MEMORY_TOOLS[tool]))
+
+    assert answer["success"] is False
+    assert "memory name" in answer["error"]["message"]
+    assert other.read_text() == "kept"
+
+
+@pytest.mark.parametrize("tool", ["read_memory", "edit_memory", "delete_memory"])
+async def test_a_missing_memory_is_a_failure(outside, tmp_path, tool):
+    """The agent must not take the notice for the text of a memory."""
+    await call("create_project", project_root=str(tmp_path), project_name="p")
+
+    answer = json.loads(await call(tool, memory_name="none", **MEMORY_TOOLS[tool]))
+
+    assert answer["success"] is False
+    assert "not found" in answer["error"]["message"]
+
+
+async def test_a_memory_may_say_that_a_file_was_not_found(outside, tmp_path):
+    """What a memory says is not taken for an error."""
+    await call("create_project", project_root=str(tmp_path), project_name="p")
+    await call("write_memory", memory_name="n", content="Memory file x: not found")
+
+    answer = json.loads(await call("edit_memory", memory_name="n", regex="x", repl="y"))
+
+    assert answer["success"] is True
+    assert json.loads(await call("read_memory", memory_name="n"))["data"] == (
+        "Memory file y: not found"
+    )
+
+
+async def test_the_dashboard_counts_the_calls_of_an_agent(outside, monkeypatch):
+    """A call and its failure show up under the name of the tool."""
+    stats = DashboardStats()
+    monkeypatch.setattr(server, "dashboard_stats", stats)
+
+    await call("check_api_key_status")
+    await call("search_papers", query="")
+
+    assert stats.tool_calls == {"check_api_key_status": 1, "search_papers": 1}
+    assert stats.tool_errors == {"search_papers": 1}
