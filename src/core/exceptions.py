@@ -95,7 +95,7 @@ class SemanticScholarMCPError(Exception):
 
     def to_dict(self) -> dict[str, Any]:
         """Convert exception to dictionary for serialization."""
-        result = {
+        result: dict[str, Any] = {
             "error": {
                 "code": self.error_code.value,
                 "message": self.message,

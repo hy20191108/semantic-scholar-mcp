@@ -587,7 +587,7 @@ def _convert_pdf_to_chunks(
     conversion_kwargs: dict[str, Any],
 ) -> list[dict[str, Any]]:
     """Wrapper to execute PyMuPDF4LLM conversion."""
-    return pymupdf4llm.to_markdown(str(pdf_path), **conversion_kwargs)  # type: ignore[return-value]
+    return pymupdf4llm.to_markdown(str(pdf_path), **conversion_kwargs)
 
 
 def _persist_processed_paper(

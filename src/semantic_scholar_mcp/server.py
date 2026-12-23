@@ -23,10 +23,10 @@ from typing import Any, ParamSpec, TypeVar, cast
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from core.cache import InMemoryCache
-from core.config import ApplicationConfig, get_config
+from core.config import ApplicationConfig, LogLevel, get_config
 from core.error_handler import mcp_error_handler
 from core.exceptions import ValidationError
 from core.logging import (
@@ -182,21 +182,8 @@ def _model_to_dict(payload: Any) -> dict[str, Any]:
     would look like a fact to the agent.
     """
 
-    if hasattr(payload, "model_dump"):
-        # Try different combinations for compatibility with various
-        # Pydantic versions and mocks
-        try:
-            return cast(
-                dict[str, Any],
-                payload.model_dump(mode="json", exclude_none=True, exclude_unset=True),
-            )
-        except TypeError:
-            try:
-                return cast(dict[str, Any], payload.model_dump(exclude_none=True))
-            except TypeError:
-                # Fallback for basic mock objects that only have
-                # model_dump() without parameters
-                return cast(dict[str, Any], payload.model_dump())
+    if isinstance(payload, BaseModel):
+        return payload.model_dump(mode="json", exclude_none=True, exclude_unset=True)
     if isinstance(payload, MutableMapping):
         return dict(payload)
     raise TypeError(f"Unsupported payload type: {type(payload)!r}")
@@ -331,14 +318,14 @@ async def initialize_server():
     if os.getenv("MCP_MODE", "false").lower() == "true":
         # Standard MCP compatibility mode
         if not config.logging.debug_mcp_mode:
-            config.logging.level = "ERROR"
+            config.logging.level = LogLevel.ERROR
 
     # Override log level for debug mode
     if config.logging.debug_mcp_mode and config.logging.debug_level_override:
         config.logging.level = config.logging.debug_level_override
     elif config.logging.debug_mcp_mode:
         # Enable debug logging when MCP debug mode is active
-        config.logging.level = "DEBUG"
+        config.logging.level = LogLevel.DEBUG
 
     initialize_logging(config.logging)
 
@@ -398,9 +385,7 @@ async def initialize_server():
         version=config.server.version,
         environment=config.environment.value,
         debug_mcp_mode=config.logging.debug_mcp_mode,
-        log_level=config.logging.level.value
-        if hasattr(config.logging.level, "value")
-        else str(config.logging.level),
+        log_level=config.logging.level.value,
         performance_metrics_enabled=config.logging.log_performance_metrics,
     )
 

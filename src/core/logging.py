@@ -8,7 +8,7 @@ import sys
 import time
 import traceback
 import uuid
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from datetime import datetime, timezone
 from functools import wraps
 from logging.handlers import RotatingFileHandler
@@ -236,7 +236,7 @@ class ContextLogger:
         **kwargs: Any,
     ) -> None:
         """Log error with comprehensive context and recovery information."""
-        error_context = {
+        error_context: dict[str, Any] = {
             "error_type": type(error).__name__,
             "error_message": str(error),
             "error_id": error_id or str(uuid.uuid4()),
@@ -316,16 +316,13 @@ class LoggerFactory:
     def _setup_root_logger(self) -> None:
         """Set up the root logger configuration."""
         root_logger = logging.getLogger()
-        # Handle both enum and string values for level
-        level = self.config.level
-        if hasattr(level, "value"):
-            level = level.value
-        root_logger.setLevel(level)
+        root_logger.setLevel(self.config.level.value)
 
         # Remove existing handlers
         root_logger.handlers.clear()
 
         # Create formatter
+        formatter: logging.Formatter
         if self.config.format == "json":
             formatter = StructuredFormatter(self.config.include_context)
         else:
@@ -454,7 +451,7 @@ class RequestContext:
         self.correlation_id = (
             correlation_id or correlation_id_var.get() or str(uuid.uuid4())
         )
-        self._tokens = []
+        self._tokens: list[Token[str | None]] = []
 
     def __enter__(self):
         self._tokens.append(request_id_var.set(self.request_id))
@@ -489,8 +486,9 @@ def initialize_logging(config: LoggingConfig) -> None:
 
 def get_logger(name: str) -> ContextLogger:
     """Get a logger instance."""
-    if not _logger_factory:
+    global _logger_factory
+    if _logger_factory is None:
         # Use default config if not initialized
-        initialize_logging(LoggingConfig())
+        _logger_factory = LoggerFactory(LoggingConfig())
 
     return _logger_factory.get_logger(name)

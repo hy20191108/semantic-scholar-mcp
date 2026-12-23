@@ -445,7 +445,8 @@ class SemanticScholarClient:
         retry_count: int = 0,
     ) -> dict[str, Any]:
         """Make HTTP request with resilience patterns."""
-        if not self._client:
+        client = self._client
+        if client is None:
             raise RuntimeError("Client not initialized. Use async context manager.")
 
         # Rate limiting
@@ -487,7 +488,7 @@ class SemanticScholarClient:
                 )
 
                 try:
-                    response = await self._client.request(
+                    response = await client.request(
                         method=method, url=full_url, params=params, json=json
                     )
 
@@ -738,7 +739,7 @@ class SemanticScholarClient:
         fields: Fields | None = None,
         limit: int = 100,
         offset: int = 0,
-    ) -> list[Author]:
+    ) -> PaginatedResponse[Author]:
         """Get paper authors."""
         fields = fields or AUTHOR_FIELDS
         params = {
