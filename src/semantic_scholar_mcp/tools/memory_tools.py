@@ -62,7 +62,7 @@ class ReadMemoryTool(Tool):
             memory_name: Name of the memory (without .md extension)
 
         Returns:
-            Content of the memory file, or error message if not found
+            Content of the memory file
 
         Note:
             This tool should only be used if the information is relevant to the
@@ -157,10 +157,6 @@ class EditMemoryTool(Tool):
         """
         # Load the memory content
         content = self.memories_manager.load_memory(memory_name)
-
-        # Check if memory exists
-        if content.startswith("Memory file") and "not found" in content:
-            raise FileNotFoundError(content)
 
         # Compile regex with DOTALL and MULTILINE flags
         pattern = re.compile(regex, re.DOTALL | re.MULTILINE)

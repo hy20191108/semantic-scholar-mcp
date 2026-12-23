@@ -55,18 +55,28 @@ class MemoriesManager:
         """
         Get the file path for a memory.
 
-        Strips all .md extensions from the name (models tend to get confused).
+        Every operation on a memory gets its path here, so this is where a name
+        that would leave the directory of the memories is refused.
 
         Args:
             name: Name of the memory (with or without .md extension)
 
         Returns:
             Path object for the memory file
+
+        Raises:
+            ValueError: If the name is empty or contains a directory
         """
-        # Strip all .md from the name
-        name = name.replace(".md", "")
-        filename = f"{name}.md"
-        return self._memory_dir / filename
+        # Models sometimes add the extension, and sometimes more than once
+        stem = name
+        while stem.endswith(".md"):
+            stem = stem.removesuffix(".md")
+        if not stem or Path(stem).name != stem or "\\" in stem:
+            raise ValueError(
+                f"'{name}' is not a memory name. "
+                "Use a name without a directory, such as 'reading_notes'."
+            )
+        return self._memory_dir / f"{stem}.md"
 
     def load_memory(self, name: str) -> str:
         """
@@ -76,16 +86,21 @@ class MemoriesManager:
             name: Name of the memory
 
         Returns:
-            Content of the memory file, or error message if not found
+            Content of the memory file
+
+        Raises:
+            FileNotFoundError: If memory file does not exist
         """
-        memory_file_path = self.get_memory_file_path(name)
-        if not memory_file_path.exists():
-            return (
-                f"Memory file {name} not found, consider creating it with the "
-                "`write_memory` tool if you need it."
+        return self._existing_file(name).read_text(encoding=self._encoding)
+
+    def _existing_file(self, name: str) -> Path:
+        """Get the path of a memory that has been written."""
+        path = self.get_memory_file_path(name)
+        if not path.exists():
+            raise FileNotFoundError(
+                f"Memory '{name}' not found. Available memories: {self.list_memories()}"
             )
-        with open(memory_file_path, encoding=self._encoding) as f:
-            return f.read()
+        return path
 
     def save_memory(self, name: str, content: str) -> str:
         """
@@ -127,13 +142,7 @@ class MemoriesManager:
         Raises:
             FileNotFoundError: If memory file does not exist
         """
-        memory_file_path = self.get_memory_file_path(name)
-        if not memory_file_path.exists():
-            raise FileNotFoundError(
-                f"Memory file '{name}' not found at {memory_file_path}. "
-                f"Available memories: {self.list_memories()}"
-            )
-        memory_file_path.unlink()
+        self._existing_file(name).unlink()
         return f"Memory {name} deleted."
 
 
