@@ -206,7 +206,7 @@ class DashboardConfig(BaseModel):
     """Dashboard configuration."""
 
     enabled: bool = False
-    host: str = Field(default="0.0.0.0")  # noqa: S104
+    host: str = Field(default="127.0.0.1")
     port: int = Field(
         default=25000, ge=1024, le=65535
     )  # Changed from 24282 to avoid Serena conflict
