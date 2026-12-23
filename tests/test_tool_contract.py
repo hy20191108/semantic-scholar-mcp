@@ -18,6 +18,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 
 from core.exceptions import NotFoundError
 from semantic_scholar_mcp import pdf_processor, server
+from semantic_scholar_mcp.dashboard import DashboardStats
 
 SPECS = Path(__file__).parent.parent / "docs" / "api-specifications"
 TOOLS = {tool.name: tool.inputSchema for tool in asyncio.run(server.mcp.list_tools())}
@@ -479,3 +480,15 @@ async def test_a_memory_may_say_that_a_file_was_not_found(outside, tmp_path):
     assert json.loads(await call("read_memory", memory_name="n"))["data"] == (
         "Memory file y: not found"
     )
+
+
+async def test_the_dashboard_counts_the_calls_of_an_agent(outside, monkeypatch):
+    """A call and its failure show up under the name of the tool."""
+    stats = DashboardStats()
+    monkeypatch.setattr(server, "dashboard_stats", stats)
+
+    await call("check_api_key_status")
+    await call("search_papers", query="")
+
+    assert stats.tool_calls == {"check_api_key_status": 1, "search_papers": 1}
+    assert stats.tool_errors == {"search_papers": 1}

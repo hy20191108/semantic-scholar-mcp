@@ -111,6 +111,16 @@ def extract_pagination_params(limit=None, offset=None, default_limit=10):
     return actual_limit, actual_offset
 
 
+def _require_agent() -> ResearchAgent:
+    """Return the agent that keeps the projects or raise an error."""
+
+    if research_agent is None:
+        raise RuntimeError(
+            "The projects have not been initialized. Call initialize_server() first."
+        )
+    return research_agent
+
+
 def _require_config() -> ApplicationConfig:
     """Return the loaded application config or raise an error."""
 
@@ -440,172 +450,41 @@ async def initialize_server():
 
 
 P = ParamSpec("P")
-ToolCoroutine = Callable[P, Awaitable[MutableMapping[str, Any]]]
 
-
-# Load tool instructions from external template files (YAML/Markdown)
-# This is done at module level to benefit from caching
+# What each tool tells the agent to do next, from resources/tool_instructions
 TOOL_INSTRUCTIONS = load_all_instructions()
-TOOL_INSTRUCTION_KEYS = set(TOOL_INSTRUCTIONS.keys())
 
 
-REGISTERED_TOOL_NAMES: set[str] = set()
+def tool(func: Callable[P, Awaitable[str]]) -> Callable[P, Awaitable[str | Any]]:
+    """Register a function as the tool of the same name.
 
+    The agent reads the docstring and the next steps as the description. It gets
+    a failure as an answer that says why. The dashboard counts every call.
+    """
+    name = func.__name__
+    description = func.__doc__ or ""
+    if name in TOOL_INSTRUCTIONS:
+        next_steps = format_next_steps(TOOL_INSTRUCTIONS[name]["next_steps"])
+        description = f"{description}\n\n{next_steps}"
 
-def _inject_instructions(result: Any, instruction_text: str) -> Any:
-    """Attach instructions to successful tool responses."""
-
-    # If the tool returned a JSON string, try to inject into the parsed object
-    if isinstance(result, str):
+    @wraps(func)
+    async def counted(*args: P.args, **kwargs: P.kwargs) -> str:
+        start = perf_counter()
+        success = False
         try:
-            parsed = json.loads(result)
-        except Exception:
-            return result
-        if isinstance(parsed, MutableMapping):
-            # Normalize to ensure `data` top-level exists
-            if "data" not in parsed:
-                parsed = {"data": parsed}
-            parsed.setdefault("instructions", instruction_text)
-            return json.dumps(parsed, ensure_ascii=False, indent=2)
-        return result
+            answer = await func(*args, **kwargs)
+            success = True
+            return answer
+        finally:
+            if dashboard_stats:
+                dashboard_stats.record_tool_call(name, perf_counter() - start, success)
 
-    # Only inject into mapping-like results
-    if not isinstance(result, MutableMapping):
-        return result
-
-    # Normalize mapping return to ensure `data` exists
-    if "data" not in result:
-        result = {"data": result}
-
-    if not instruction_text:
-        logger.debug("No instruction_text provided, skipping injection")
-        return result
-
-    success_value = result.get("success")
-    if success_value is False:
-        logger.debug("Result marked as failure, skipping instruction injection")
-        return result
-
-    logger.debug(
-        "Injecting instructions into result",
-        instruction_length=len(instruction_text),
-        has_instructions_key="instructions" in result,
-    )
-    result.setdefault("instructions", instruction_text)
-    logger.debug(
-        "Instructions injected successfully",
-        instructions_present="instructions" in result,
-    )
-    return result
+    answered = mcp_error_handler(tool_name=name)(counted)
+    mcp.add_tool(answered, description=description)
+    return answered
 
 
-def with_tool_instructions(tool_name: str) -> Callable[[ToolCoroutine], ToolCoroutine]:
-    """
-    Decorator that injects follow-up instructions into tool descriptions.
-
-    Implements Serena-style instruction injection by appending guidance
-    to tool docstrings for better LLM interaction.
-    """
-    instruction_text = format_next_steps(TOOL_INSTRUCTIONS[tool_name]["next_steps"])
-
-    def decorator(func: ToolCoroutine) -> ToolCoroutine:
-        if not asyncio.iscoroutinefunction(func):
-            raise TypeError(
-                "with_tool_instructions decorator expects an async function"
-            )
-
-        REGISTERED_TOOL_NAMES.add(tool_name)
-
-        # Serena-style: Append instructions to docstring
-        if instruction_text and func.__doc__:
-            # Append instructions to the existing docstring
-            original_doc = func.__doc__.strip()
-
-            # Format instructions section
-            instructions_section = f"\n\n{instruction_text}"
-
-            # Create new docstring
-            func.__doc__ = original_doc + instructions_section
-
-            logger.debug(
-                "Appended instructions to tool docstring",
-                tool_name=tool_name,
-                original_doc_length=len(original_doc),
-                instructions_length=len(instruction_text),
-            )
-
-        # Update FastMCP tool description after registration
-        # This runs after @mcp.tool() has registered the tool
-        def update_tool_description():
-            try:
-                tool = mcp._tool_manager._tools.get(tool_name)
-                if tool and instruction_text:
-                    # Update the tool's description with instructions
-                    original_description = tool.description
-                    if (
-                        original_description
-                        and instruction_text not in original_description
-                    ):
-                        tool.description = (
-                            f"{original_description}\n\n{instruction_text}"
-                        )
-                        logger.debug(
-                            "Updated MCP tool description with instructions",
-                            tool_name=tool_name,
-                            instructions_length=len(instruction_text),
-                        )
-            except Exception as exc:
-                logger.warning(
-                    "Failed to update tool description",
-                    tool_name=tool_name,
-                    error=str(exc),
-                )
-
-        # Update tool description immediately after decorator execution
-        # Note: This runs synchronously at import time, which is safe because
-        # we're only modifying the tool's description string (no async operations)
-        update_tool_description()
-
-        @wraps(func)
-        async def async_wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
-            start = perf_counter()
-            result: Any
-            success_flag = False
-
-            try:
-                result = await func(*args, **kwargs)
-                success_flag = (
-                    bool(result.get("success", True))
-                    if isinstance(result, MutableMapping)
-                    else True
-                )
-            except Exception:
-                if dashboard_stats:
-                    dashboard_stats.record_tool_call(
-                        tool_name,
-                        perf_counter() - start,
-                        success=False,
-                    )
-                raise
-            else:
-                if dashboard_stats:
-                    dashboard_stats.record_tool_call(
-                        tool_name,
-                        perf_counter() - start,
-                        success=success_flag,
-                    )
-
-            # Keep JSON-based injection for backward compatibility
-            return _inject_instructions(result, instruction_text)
-
-        return async_wrapper
-
-    return decorator
-
-
-@with_tool_instructions("search_papers")
-@mcp.tool()
-@mcp_error_handler(tool_name="search_papers")
+@tool
 async def search_papers(
     query: str,
     limit: int = Field(
@@ -691,9 +570,7 @@ async def search_papers(
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("get_paper")
-@mcp.tool()
-@mcp_error_handler(tool_name="get_paper")
+@tool
 async def get_paper(
     paper_id: str,
     fields: list[str] | None = Field(
@@ -744,9 +621,7 @@ async def get_paper(
     return json.dumps({"data": paper_dict}, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("get_paper_citations")
-@mcp.tool()
-@mcp_error_handler(tool_name="get_paper_citations")
+@tool
 async def get_paper_citations(
     paper_id: str,
     limit: int = Field(
@@ -796,9 +671,7 @@ async def get_paper_citations(
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("get_paper_references")
-@mcp.tool()
-@mcp_error_handler(tool_name="get_paper_references")
+@tool
 async def get_paper_references(
     paper_id: str,
     limit: int = Field(
@@ -846,9 +719,7 @@ async def get_paper_references(
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("get_paper_authors")
-@mcp.tool()
-@mcp_error_handler(tool_name="get_paper_authors")
+@tool
 async def get_paper_authors(
     paper_id: str,
     limit: int = Field(
@@ -898,9 +769,7 @@ async def get_paper_authors(
     )
 
 
-@with_tool_instructions("get_author")
-@mcp.tool()
-@mcp_error_handler(tool_name="get_author")
+@tool
 async def get_author(author_id: str) -> str:
     """
     Get detailed information about an author.
@@ -920,9 +789,7 @@ async def get_author(author_id: str) -> str:
     return json.dumps({"data": _model_to_dict(author)}, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("get_author_papers")
-@mcp.tool()
-@mcp_error_handler(tool_name="get_author_papers")
+@tool
 async def get_author_papers(
     author_id: str,
     limit: int = Field(
@@ -970,9 +837,7 @@ async def get_author_papers(
     )
 
 
-@with_tool_instructions("search_authors")
-@mcp.tool()
-@mcp_error_handler(tool_name="search_authors")
+@tool
 async def search_authors(
     query: str,
     limit: int = Field(
@@ -1023,9 +888,7 @@ async def search_authors(
     )
 
 
-@with_tool_instructions("get_recommendations_for_paper")
-@mcp.tool()
-@mcp_error_handler(tool_name="get_recommendations_for_paper")
+@tool
 async def get_recommendations_for_paper(
     paper_id: str,
     limit: int = Field(
@@ -1063,9 +926,7 @@ async def get_recommendations_for_paper(
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("batch_get_papers")
-@mcp.tool()
-@mcp_error_handler(tool_name="batch_get_papers")
+@tool
 async def batch_get_papers(
     paper_ids: list[str],
     fields: list[str] | None = Field(
@@ -1103,9 +964,7 @@ async def batch_get_papers(
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("bulk_search_papers")
-@mcp.tool()
-@mcp_error_handler(tool_name="bulk_search_papers")
+@tool
 async def bulk_search_papers(
     query: str,
     fields: list[str] | None = Field(
@@ -1191,9 +1050,7 @@ async def bulk_search_papers(
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("search_papers_match")
-@mcp.tool()
-@mcp_error_handler(tool_name="search_papers_match")
+@tool
 async def search_papers_match(
     title: str,
     fields: list[str] | None = Field(
@@ -1236,9 +1093,7 @@ async def search_papers_match(
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("autocomplete_query")
-@mcp.tool()
-@mcp_error_handler(tool_name="autocomplete_query")
+@tool
 async def autocomplete_query(query: str) -> str:
     """
     Get query autocompletion suggestions.
@@ -1262,9 +1117,7 @@ async def autocomplete_query(query: str) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("search_snippets")
-@mcp.tool()
-@mcp_error_handler(tool_name="search_snippets")
+@tool
 async def search_snippets(
     query: str,
     limit: int = Field(default=10, ge=1, le=100, description="Number of snippets"),
@@ -1290,9 +1143,7 @@ async def search_snippets(
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("batch_get_authors")
-@mcp.tool()
-@mcp_error_handler(tool_name="batch_get_authors")
+@tool
 async def batch_get_authors(
     author_ids: list[str],
 ) -> str:
@@ -1321,9 +1172,7 @@ async def batch_get_authors(
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("get_recommendations_batch")
-@mcp.tool()
-@mcp_error_handler(tool_name="get_recommendations_batch")
+@tool
 async def get_recommendations_batch(
     positive_paper_ids: list[str],
     negative_paper_ids: list[str] | None = None,
@@ -1358,9 +1207,7 @@ async def get_recommendations_batch(
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("get_dataset_releases")
-@mcp.tool()
-@mcp_error_handler(tool_name="get_dataset_releases")
+@tool
 async def get_dataset_releases() -> str:
     """
     Get available dataset releases.
@@ -1380,9 +1227,7 @@ async def get_dataset_releases() -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("get_dataset_info")
-@mcp.tool()
-@mcp_error_handler(tool_name="get_dataset_info")
+@tool
 async def get_dataset_info(release_id: str) -> str:
     """
     Get dataset release information.
@@ -1405,9 +1250,7 @@ async def get_dataset_info(release_id: str) -> str:
     return json.dumps({"data": _model_to_dict(info)}, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("get_dataset_download_links")
-@mcp.tool()
-@mcp_error_handler(tool_name="get_dataset_download_links")
+@tool
 async def get_dataset_download_links(release_id: str, dataset_name: str) -> str:
     """
     Get download links for a specific dataset.
@@ -1436,9 +1279,7 @@ async def get_dataset_download_links(release_id: str, dataset_name: str) -> str:
     return json.dumps({"data": links_dict}, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("get_paper_fulltext")
-@mcp.tool()
-@mcp_error_handler(tool_name="get_paper_fulltext")
+@tool
 async def get_paper_fulltext(
     paper_id: str = Field(..., description="Semantic Scholar paper ID or DOI"),
     output_mode: str | None = Field(
@@ -1615,9 +1456,7 @@ async def get_paper_fulltext(
     return json.dumps({"data": payload}, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("get_paper_with_embeddings")
-@mcp.tool()
-@mcp_error_handler(tool_name="get_paper_with_embeddings")
+@tool
 async def get_paper_with_embeddings(
     paper_id: str,
     embedding_type: str = Field(
@@ -1651,9 +1490,7 @@ async def get_paper_with_embeddings(
     return json.dumps({"data": _model_to_dict(paper)}, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("search_papers_with_embeddings")
-@mcp.tool()
-@mcp_error_handler(tool_name="search_papers_with_embeddings")
+@tool
 async def search_papers_with_embeddings(
     query: str,
     embedding_type: str = Field(
@@ -1730,9 +1567,7 @@ async def search_papers_with_embeddings(
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("get_incremental_dataset_updates")
-@mcp.tool()
-@mcp_error_handler(tool_name="get_incremental_dataset_updates")
+@tool
 async def get_incremental_dataset_updates(
     start_release_id: str,
     end_release_id: str,
@@ -1767,9 +1602,7 @@ async def get_incremental_dataset_updates(
     return json.dumps({"data": updates_dict}, ensure_ascii=False, indent=2)
 
 
-@with_tool_instructions("check_api_key_status")
-@mcp.tool()
-@mcp_error_handler(tool_name="check_api_key_status")
+@tool
 async def check_api_key_status() -> str:
     """
     Check the API key configuration status and usage.
@@ -1850,8 +1683,7 @@ async def check_api_key_status() -> str:
 # ============================================================================
 
 
-@mcp.tool()
-@mcp_error_handler(tool_name="write_memory")
+@tool
 async def write_memory(
     memory_name: str,
     content: str,
@@ -1870,24 +1702,16 @@ async def write_memory(
     Returns:
         Success message with memory name
     """
-    if research_agent is None:
-        return json.dumps(
-            {
-                "success": False,
-                "error": "ResearchAgent not initialized. Please restart the server.",
-            },
-            ensure_ascii=False,
-        )
-
     from .tools.memory_tools import WriteMemoryTool
 
-    tool = research_agent.get_tool(WriteMemoryTool)
-    result = tool.apply(memory_name=memory_name, content=content, max_chars=max_chars)
+    memory_tool = _require_agent().get_tool(WriteMemoryTool)
+    result = memory_tool.apply(
+        memory_name=memory_name, content=content, max_chars=max_chars
+    )
     return json.dumps({"success": True, "data": result}, ensure_ascii=False)
 
 
-@mcp.tool()
-@mcp_error_handler(tool_name="read_memory")
+@tool
 async def read_memory(memory_name: str) -> str:
     """
     Read a memory file from the active project.
@@ -1898,24 +1722,14 @@ async def read_memory(memory_name: str) -> str:
     Returns:
         Memory content as string
     """
-    if research_agent is None:
-        return json.dumps(
-            {
-                "success": False,
-                "error": "ResearchAgent not initialized. Please restart the server.",
-            },
-            ensure_ascii=False,
-        )
-
     from .tools.memory_tools import ReadMemoryTool
 
-    tool = research_agent.get_tool(ReadMemoryTool)
-    result = tool.apply(memory_name=memory_name)
+    memory_tool = _require_agent().get_tool(ReadMemoryTool)
+    result = memory_tool.apply(memory_name=memory_name)
     return json.dumps({"success": True, "data": result}, ensure_ascii=False)
 
 
-@mcp.tool()
-@mcp_error_handler(tool_name="list_memories")
+@tool
 async def list_memories() -> str:
     """
     List all memories in the active project.
@@ -1923,23 +1737,13 @@ async def list_memories() -> str:
     Returns:
         JSON array of memory names
     """
-    if research_agent is None:
-        return json.dumps(
-            {
-                "success": False,
-                "error": "ResearchAgent not initialized. Please restart the server.",
-            },
-            ensure_ascii=False,
-        )
-
     from .tools.memory_tools import ListMemoriesTool
 
-    tool = research_agent.get_tool(ListMemoriesTool)
-    return tool.apply()
+    memory_tool = _require_agent().get_tool(ListMemoriesTool)
+    return memory_tool.apply()
 
 
-@mcp.tool()
-@mcp_error_handler(tool_name="delete_memory")
+@tool
 async def delete_memory(memory_name: str) -> str:
     """
     Delete a memory file from the active project.
@@ -1950,24 +1754,14 @@ async def delete_memory(memory_name: str) -> str:
     Returns:
         Success message
     """
-    if research_agent is None:
-        return json.dumps(
-            {
-                "success": False,
-                "error": "ResearchAgent not initialized. Please restart the server.",
-            },
-            ensure_ascii=False,
-        )
-
     from .tools.memory_tools import DeleteMemoryTool
 
-    tool = research_agent.get_tool(DeleteMemoryTool)
-    result = tool.apply(memory_name=memory_name)
+    memory_tool = _require_agent().get_tool(DeleteMemoryTool)
+    result = memory_tool.apply(memory_name=memory_name)
     return json.dumps({"success": True, "data": result}, ensure_ascii=False)
 
 
-@mcp.tool()
-@mcp_error_handler(tool_name="edit_memory")
+@tool
 async def edit_memory(
     memory_name: str,
     regex: str,
@@ -1986,19 +1780,10 @@ async def edit_memory(
     Returns:
         Success message with replacement count
     """
-    if research_agent is None:
-        return json.dumps(
-            {
-                "success": False,
-                "error": "ResearchAgent not initialized. Please restart the server.",
-            },
-            ensure_ascii=False,
-        )
-
     from .tools.memory_tools import EditMemoryTool
 
-    tool = research_agent.get_tool(EditMemoryTool)
-    result = tool.apply(
+    memory_tool = _require_agent().get_tool(EditMemoryTool)
+    result = memory_tool.apply(
         memory_name=memory_name,
         regex=regex,
         repl=repl,
@@ -2007,8 +1792,7 @@ async def edit_memory(
     return json.dumps({"success": True, "data": result}, ensure_ascii=False)
 
 
-@mcp.tool()
-@mcp_error_handler(tool_name="create_project")
+@tool
 async def create_project(
     project_root: str,
     project_name: str,
@@ -2029,19 +1813,10 @@ async def create_project(
     Returns:
         Success message with project information
     """
-    if research_agent is None:
-        return json.dumps(
-            {
-                "success": False,
-                "error": "ResearchAgent not initialized. Please restart the server.",
-            },
-            ensure_ascii=False,
-        )
-
     from .tools.project_tools import CreateProjectTool
 
-    tool = research_agent.get_tool(CreateProjectTool)
-    result = tool.apply(
+    memory_tool = _require_agent().get_tool(CreateProjectTool)
+    result = memory_tool.apply(
         project_root=project_root,
         project_name=project_name,
         research_topic=research_topic,
@@ -2051,8 +1826,7 @@ async def create_project(
     return json.dumps({"success": True, "data": result}, ensure_ascii=False)
 
 
-@mcp.tool()
-@mcp_error_handler(tool_name="activate_project")
+@tool
 async def activate_project(project_path_or_name: str) -> str:
     """
     Activate a research project.
@@ -2063,24 +1837,14 @@ async def activate_project(project_path_or_name: str) -> str:
     Returns:
         Activation message with project info
     """
-    if research_agent is None:
-        return json.dumps(
-            {
-                "success": False,
-                "error": "ResearchAgent not initialized. Please restart the server.",
-            },
-            ensure_ascii=False,
-        )
-
     from .tools.project_tools import ActivateProjectTool
 
-    tool = research_agent.get_tool(ActivateProjectTool)
-    result = tool.apply(project_path_or_name)
+    memory_tool = _require_agent().get_tool(ActivateProjectTool)
+    result = memory_tool.apply(project_path_or_name)
     return json.dumps({"success": True, "data": result}, ensure_ascii=False)
 
 
-@mcp.tool()
-@mcp_error_handler(tool_name="list_projects")
+@tool
 async def list_projects() -> str:
     """
     List all registered research projects.
@@ -2088,23 +1852,13 @@ async def list_projects() -> str:
     Returns:
         JSON with project information
     """
-    if research_agent is None:
-        return json.dumps(
-            {
-                "success": False,
-                "error": "ResearchAgent not initialized. Please restart the server.",
-            },
-            ensure_ascii=False,
-        )
-
     from .tools.project_tools import ListProjectsTool
 
-    tool = research_agent.get_tool(ListProjectsTool)
-    return tool.apply()
+    memory_tool = _require_agent().get_tool(ListProjectsTool)
+    return memory_tool.apply()
 
 
-@mcp.tool()
-@mcp_error_handler(tool_name="get_current_config")
+@tool
 async def get_current_config() -> str:
     """
     Get current agent configuration overview.
@@ -2112,34 +1866,10 @@ async def get_current_config() -> str:
     Returns:
         JSON with agent configuration details
     """
-    if research_agent is None:
-        return json.dumps(
-            {
-                "success": False,
-                "error": "ResearchAgent not initialized. Please restart the server.",
-            },
-            ensure_ascii=False,
-        )
-
     from .tools.project_tools import GetCurrentConfigTool
 
-    tool = research_agent.get_tool(GetCurrentConfigTool)
-    return tool.apply()
-
-
-_UNUSED_INSTRUCTION_KEYS = TOOL_INSTRUCTION_KEYS - REGISTERED_TOOL_NAMES
-if _UNUSED_INSTRUCTION_KEYS:
-    raise ValueError(
-        "TOOL_INSTRUCTIONS contains keys that do not correspond to registered tools: "
-        + ", ".join(sorted(_UNUSED_INSTRUCTION_KEYS))
-    )
-
-_MISSING_INSTRUCTION_KEYS = REGISTERED_TOOL_NAMES - TOOL_INSTRUCTION_KEYS
-if _MISSING_INSTRUCTION_KEYS:
-    logger.warning(
-        "Missing explicit tool instructions; default instructions will be used",
-        tools=sorted(_MISSING_INSTRUCTION_KEYS),
-    )
+    memory_tool = _require_agent().get_tool(GetCurrentConfigTool)
+    return memory_tool.apply()
 
 
 # Resource implementations
