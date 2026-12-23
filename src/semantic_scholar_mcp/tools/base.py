@@ -75,15 +75,6 @@ class Tool(ABC):
 
         return project
 
-    def get_project_root(self) -> str:
-        """
-        Get the root directory of the active project.
-
-        Returns:
-            Project root path as string
-        """
-        return str(self.active_project.project_root)
-
     @abstractmethod
     def apply(self, **kwargs) -> str:
         """
@@ -119,18 +110,6 @@ class Tool(ABC):
         import re
 
         return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
-
-    @classmethod
-    def tool_description(cls) -> str:
-        """
-        Get the tool description for MCP.
-
-        Uses the class docstring by default.
-
-        Returns:
-            Tool description
-        """
-        return cls.__doc__ or ""
 
     def __repr__(self) -> str:
         """String representation of the tool."""

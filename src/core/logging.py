@@ -15,7 +15,6 @@ from logging.handlers import RotatingFileHandler
 from typing import Any
 
 from .config import LoggingConfig
-from .interfaces import ILogger
 
 # Context variables for request tracking
 correlation_id_var: ContextVar[str | None] = ContextVar("correlation_id", default=None)
@@ -143,7 +142,7 @@ class TextFormatter(logging.Formatter):
         return super().format(record)
 
 
-class ContextLogger(ILogger):
+class ContextLogger:
     """Logger implementation with context support."""
 
     def __init__(self, logger: logging.Logger, context: dict[str, Any] | None = None):
@@ -279,32 +278,6 @@ class ContextLogger(ILogger):
         }
         kwargs.update(filtered_context)
         self.error(f"Error occurred: {error}", **kwargs)
-
-    def log_performance_warning(
-        self,
-        operation: str,
-        duration: float,
-        threshold: float,
-        context: dict[str, Any] | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Log performance warning when operation exceeds threshold."""
-        perf_context = {
-            "operation": operation,
-            "duration_ms": duration * 1000,
-            "threshold_ms": threshold * 1000,
-            "performance_warning": True,
-        }
-
-        if context:
-            perf_context.update(context)
-
-        kwargs.update(perf_context)
-        self.warning(
-            f"Performance warning: {operation} took {duration:.2f}s "
-            f"(threshold: {threshold:.2f}s)",
-            **kwargs,
-        )
 
     def log_resource_usage(
         self,

@@ -3,17 +3,11 @@
 import asyncio
 import json
 
-import pytest
-
-from core.error_handler import (
-    MCPErrorHandler,
-    mcp_error_handler,
-)
+from core.error_handler import mcp_error_handler, tool_error_answer
 from core.exceptions import (
     APIError,
     CircuitBreakerError,
     ErrorCode,
-    MCPTimeoutError,
     MCPToolError,
     RateLimitError,
     SemanticScholarMCPError,
@@ -21,7 +15,6 @@ from core.exceptions import (
     create_error_response,
     wrap_exception,
 )
-from core.metrics_collector import MetricsCollector, PerformanceMonitor
 
 
 class TestCustomExceptions:
@@ -146,354 +139,67 @@ class TestCustomExceptions:
         assert "error" in response_clean
 
 
-class TestMCPErrorHandler:
-    """Test MCP error handler."""
+class TestToolErrorAnswer:
+    """A failure reaches the agent as an answer that says why."""
 
-    @pytest.mark.asyncio
-    async def test_mcp_tool_error_handling(self):
-        """Test MCP tool error handling."""
-        handler = MCPErrorHandler()
+    def test_unexpected_error_is_reported_as_an_internal_error(self):
+        """An error of another library gets the code for internal errors."""
+        answer = json.loads(
+            tool_error_answer(ValueError("Test error"), "test_tool", {"param": "value"})
+        )
 
-        error = ValueError("Test error")
-        response_str = await handler.handle_mcp_tool_error(
-            error=error,
+        assert answer["success"] is False
+        assert answer["error"]["code"] == ErrorCode.INTERNAL_ERROR.value
+        assert answer["error"]["message"] == "Test error"
+
+    def test_error_of_the_server_keeps_its_own_code(self):
+        """An error that already has a code is not wrapped again."""
+        error = RateLimitError("Slow down", retry_after=60)
+
+        answer = json.loads(tool_error_answer(error, "search_papers", {}))
+
+        assert answer["success"] is False
+        assert answer["error"]["code"] == ErrorCode.RATE_LIMIT_EXCEEDED.value
+        assert answer["error"]["type"] == "RateLimitError"
+
+    def test_first_cause_is_reported(self):
+        """The answer names the error that the server wrapped."""
+        error = MCPToolError(
+            "Tool error",
             tool_name="test_tool",
-            arguments={"param": "value"},
-            context={"session_id": "test-session"},
+            inner_exception=ValueError("Original error"),
         )
 
-        response = json.loads(response_str)
-        assert response["success"] is False
-        assert "error" in response
-        assert response["error"]["code"] == "E1001"  # INTERNAL_ERROR
+        answer = json.loads(tool_error_answer(error, "test_tool", {}))
 
-    @pytest.mark.asyncio
-    async def test_mcp_resource_error_handling(self):
-        """Test MCP resource error handling."""
-        handler = MCPErrorHandler()
-
-        error = FileNotFoundError("Resource not found")
-        response_str = await handler.handle_mcp_resource_error(
-            error=error,
-            resource_uri="papers/123",
-            resource_type="paper",
-        )
-
-        response = json.loads(response_str)
-        assert "error" in response
-        assert response["error"]["code"] == "E5000"  # NOT_FOUND
-
-    @pytest.mark.asyncio
-    @pytest.mark.skip(reason="handle_mcp_prompt_error removed from error_handler.py")
-    async def test_mcp_prompt_error_handling(self):
-        """Test MCP prompt error handling."""
-        handler = MCPErrorHandler()
-
-        error = ValueError("Invalid prompt arguments")
-        response_str = await handler.handle_mcp_prompt_error(
-            error=error,
-            prompt_name="test_prompt",
-            prompt_args={"topic": "test"},
-        )
-
-        response = json.loads(response_str)
-        assert "error" in response
-        assert response["error"]["code"] == "E2000"  # VALIDATION_ERROR
-
-    @pytest.mark.asyncio
-    @pytest.mark.skip(reason="handle_validation_error removed from error_handler.py")
-    async def test_validation_error_handling(self):
-        """Test validation error handling."""
-        handler = MCPErrorHandler()
-
-        error = ValueError("Invalid value")
-        response_str = await handler.handle_validation_error(
-            error=error,
-            field="test_field",
-            value="invalid_value",
-        )
-
-        response = json.loads(response_str)
-        assert "error" in response
-        assert response["error"]["code"] == "E2000"  # VALIDATION_ERROR
-
-    def test_error_metrics_update(self):
-        """Test error metrics updating."""
-        handler = MCPErrorHandler()
-
-        error = ValueError("Test error")
-        handler._update_metrics(error, recovery_attempted=True, recovery_success=True)
-
-        metrics = handler.get_metrics()
-        assert metrics["total_errors"] == 1
-        assert metrics["errors_by_type"]["ValueError"] == 1
-        assert metrics["recovery_attempts"] == 1
-        assert metrics["recovery_successes"] == 1
+        assert answer["error"]["inner_error"] == {
+            "type": "ValueError",
+            "message": "Original error",
+        }
 
 
-class TestErrorHandlerDecorators:
-    """Test error handler decorators."""
+class TestErrorHandlerDecorator:
+    """The decorator passes a result through and answers a failure."""
 
-    @pytest.mark.asyncio
-    async def test_mcp_error_handler_decorator_success(self):
-        """Test MCP error handler decorator with successful function."""
+    async def test_result_is_passed_through(self):
+        """A tool that succeeds returns what it returned."""
 
         @mcp_error_handler(tool_name="test_tool")
         async def successful_function(value: int) -> int:
             return value * 2
 
-        result = await successful_function(5)
-        assert result == 10
+        assert await successful_function(5) == 10
 
-    @pytest.mark.asyncio
-    async def test_mcp_error_handler_decorator_error(self):
-        """Test MCP error handler decorator with failing function."""
+    async def test_failures_at_the_same_time_do_not_mix(self):
+        """Each answer carries the reason of its own call."""
 
         @mcp_error_handler(tool_name="test_tool")
-        async def failing_function():
-            raise ValueError("Test error")
+        async def failing_function(number: int):
+            await asyncio.sleep(0)
+            raise ValueError(f"Error {number}")
 
-        result_str = await failing_function()
-        assert isinstance(result_str, str)
-        result = json.loads(result_str)
-        assert result["success"] is False
-        assert "error" in result
+        answers = await asyncio.gather(*(failing_function(i) for i in range(5)))
 
-    @pytest.mark.asyncio
-    @pytest.mark.skip(reason="validation_error_handler removed from error_handler.py")
-    async def test_validation_error_handler_decorator(self):
-        """Test validation error handler decorator."""
-
-        # @validation_error_handler(field="test_field")  # Removed decorator
-        async def validating_function(value: str) -> str:
-            if not value:
-                raise ValueError("Value cannot be empty")
-            return value.upper()
-
-        # Test successful validation
-        result = await validating_function("test")
-        assert result == "TEST"
-
-        # Test failing validation
-        result = await validating_function("")
-        assert isinstance(result, dict)
-        assert "error" in result
-
-
-class TestMetricsCollector:
-    """Test metrics collection system."""
-
-    @pytest.mark.asyncio
-    async def test_counter_metrics(self):
-        """Test counter metrics."""
-        collector = MetricsCollector()
-
-        await collector.increment_counter("test_counter", 5)
-        await collector.increment_counter("test_counter", 3)
-
-        metrics = await collector.get_metrics()
-        assert metrics["counters"]["test_counter"] == 8
-
-    @pytest.mark.asyncio
-    async def test_gauge_metrics(self):
-        """Test gauge metrics."""
-        collector = MetricsCollector()
-
-        await collector.set_gauge("test_gauge", 42.5)
-        await collector.set_gauge("test_gauge", 35.0)
-
-        metrics = await collector.get_metrics()
-        assert metrics["gauges"]["test_gauge"] == 35.0
-
-    @pytest.mark.asyncio
-    async def test_histogram_metrics(self):
-        """Test histogram metrics."""
-        collector = MetricsCollector()
-
-        await collector.record_histogram("test_histogram", 10.0)
-        await collector.record_histogram("test_histogram", 20.0)
-
-        metrics = await collector.get_metrics()
-        assert len(metrics["histograms"]["test_histogram"]) == 2
-        assert metrics["histograms"]["test_histogram"][0]["value"] == 10.0
-
-    @pytest.mark.asyncio
-    async def test_timer_metrics(self):
-        """Test timer metrics."""
-        collector = MetricsCollector()
-
-        await collector.record_timer("test_timer", 1.5)
-        await collector.record_timer("test_timer", 2.3)
-
-        metrics = await collector.get_metrics()
-        assert len(metrics["timers"]["test_timer"]) == 2
-        assert metrics["timers"]["test_timer"][0]["duration"] == 1.5
-
-    @pytest.mark.asyncio
-    async def test_error_metrics(self):
-        """Test error metrics."""
-        collector = MetricsCollector()
-
-        error1 = ValueError("First error")
-        error2 = TypeError("Second error")
-
-        await collector.record_error("test_errors", error1)
-        await collector.record_error("test_errors", error2)
-
-        metrics = await collector.get_metrics()
-        error_data = metrics["errors"]["test_errors"]
-        assert error_data["count"] == 2
-        assert error_data["error_types"]["ValueError"] == 1
-        assert error_data["error_types"]["TypeError"] == 1
-
-    @pytest.mark.asyncio
-    async def test_metrics_with_labels(self):
-        """Test metrics with labels."""
-        collector = MetricsCollector()
-
-        labels1 = {"service": "api", "method": "GET"}
-        labels2 = {"service": "api", "method": "POST"}
-
-        await collector.increment_counter("requests", labels=labels1)
-        await collector.increment_counter("requests", labels=labels2)
-
-        metrics = await collector.get_metrics()
-        assert "requests(method=GET,service=api)" in metrics["counters"]
-        assert "requests(method=POST,service=api)" in metrics["counters"]
-
-    @pytest.mark.asyncio
-    async def test_health_status(self):
-        """Test health status calculation."""
-        collector = MetricsCollector()
-
-        # Record some recent errors
-        error = ValueError("Test error")
-        await collector.record_error("test_errors", error)
-
-        health = await collector.get_health_status()
-        assert health["status"] in ["healthy", "degraded", "unhealthy"]
-        assert "recent_errors" in health
-        assert "timestamp" in health
-
-
-class TestPerformanceMonitor:
-    """Test performance monitoring."""
-
-    @pytest.mark.asyncio
-    async def test_performance_threshold_checking(self):
-        """Test performance threshold checking."""
-        collector = MetricsCollector()
-        monitor = PerformanceMonitor(collector)
-
-        # Record slow response times
-        await collector.record_timer("slow_operation", 3.0)  # Above 2.0s threshold
-        await collector.record_timer("slow_operation", 4.0)
-
-        alerts = await monitor.check_thresholds()
-        assert len(alerts) > 0
-        assert alerts[0]["type"] == "performance"
-        assert alerts[0]["metric"] == "response_time"
-
-    @pytest.mark.asyncio
-    async def test_performance_report(self):
-        """Test comprehensive performance report."""
-        collector = MetricsCollector()
-        monitor = PerformanceMonitor(collector)
-
-        # Add some sample data
-        await collector.increment_counter("requests")
-        await collector.record_timer("api_call", 1.0)
-        await collector.record_error("api_errors", ValueError("Test"))
-
-        report = await monitor.get_performance_report()
-
-        assert "timestamp" in report
-        assert "health_status" in report
-        assert "metrics_summary" in report
-        assert "thresholds" in report
-        assert "detailed_metrics" in report
-
-
-@pytest.mark.asyncio
-class TestIntegratedErrorHandling:
-    """Test integrated error handling scenarios."""
-
-    async def test_full_error_pipeline(self):
-        """Test complete error handling pipeline."""
-        # Setup
-        MetricsCollector()
-        handler = MCPErrorHandler()
-
-        # Simulate a complex error scenario
-        original_error = MCPTimeoutError("Request timed out", timeout_duration=30.0)
-
-        response_str = await handler.handle_mcp_tool_error(
-            error=original_error,
-            tool_name="search_papers",
-            arguments={"query": "test", "limit": 10},
-            context={"user_id": "test-user", "session_id": "test-session"},
-        )
-
-        # Verify error response structure
-        response = json.loads(response_str)
-        assert response["success"] is False
-        assert "error" in response
-        assert (
-            response["error"]["code"] == "E3003"
-        )  # TIMEOUT_ERROR for timeout exceptions
-
-        # Verify metrics were updated
-        metrics = handler.get_metrics()
-        assert metrics["total_errors"] == 1
-
-    async def test_concurrent_error_handling(self):
-        """Test error handling under concurrent conditions."""
-        handler = MCPErrorHandler()
-
-        # Create multiple concurrent errors
-        async def create_error(error_id: int):
-            error = ValueError(f"Error {error_id}")
-            return await handler.handle_mcp_tool_error(
-                error=error,
-                tool_name=f"tool_{error_id}",
-                arguments={"id": error_id},
-            )
-
-        # Run multiple errors concurrently
-        results = await asyncio.gather(*[create_error(i) for i in range(5)])
-
-        # Verify all errors were handled
-        assert len(results) == 5
-        for result_str in results:
-            result = json.loads(result_str)
-            assert result["success"] is False
-            assert "error" in result
-
-        # Verify metrics
-        metrics = handler.get_metrics()
-        assert metrics["total_errors"] == 5
-
-    async def test_error_chain_tracking(self):
-        """Test error chain tracking through multiple levels."""
-        handler = MCPErrorHandler()
-
-        # Create a chain of errors
-        original = ValueError("Original error")
-        wrapped = MCPToolError(
-            "Tool error",
-            tool_name="test_tool",
-            inner_exception=original,
-        )
-
-        response_str = await handler.handle_mcp_tool_error(
-            error=wrapped,
-            tool_name="test_tool",
-            arguments={},
-        )
-
-        # Verify error chain information
-        response = json.loads(response_str)
-        assert response["success"] is False
-        assert "error" in response
-        assert response["error"]["inner_error"]["type"] == "ValueError"
-        assert response["error"]["inner_error"]["message"] == "Original error"
+        assert [json.loads(answer)["error"]["message"] for answer in answers] == [
+            f"Error {i}" for i in range(5)
+        ]

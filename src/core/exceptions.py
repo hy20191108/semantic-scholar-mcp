@@ -349,36 +349,6 @@ class ServiceUnavailableError(APIError):
         super().__init__(message=message, details=details, **kwargs)
 
 
-class MCPTimeoutError(SemanticScholarMCPError):
-    """Raised when operations time out."""
-
-    def __init__(
-        self,
-        message: str = "Operation timed out",
-        timeout_duration: float | None = None,
-        operation_type: str | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Initialize timeout error.
-
-        Args:
-            message: Error message
-            timeout_duration: Timeout duration in seconds
-            operation_type: Type of operation that timed out
-            **kwargs: Additional arguments for base exception
-        """
-        details = kwargs.pop("details", {})
-        kwargs.pop("error_code", None)  # Avoid duplicate error_code argument
-
-        if timeout_duration is not None:
-            details["timeout_duration"] = timeout_duration
-        if operation_type:
-            details["operation_type"] = operation_type
-
-        kwargs["error_code"] = ErrorCode.TIMEOUT_ERROR
-        super().__init__(message=message, details=details, **kwargs)
-
-
 class CircuitBreakerError(SemanticScholarMCPError):
     """Raised when circuit breaker is open."""
 
@@ -449,39 +419,6 @@ class MCPToolError(SemanticScholarMCPError):
         super().__init__(
             message=message,
             error_code=ErrorCode.INTERNAL_ERROR,
-            details=details,
-            **kwargs,
-        )
-
-
-class MCPResourceError(SemanticScholarMCPError):
-    """Raised when MCP resource operations fail."""
-
-    def __init__(
-        self,
-        message: str,
-        resource_uri: str,
-        resource_type: str | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Initialize MCP resource error.
-
-        Args:
-            message: Error message
-            resource_uri: URI of the resource
-            resource_type: Type of resource
-            **kwargs: Additional arguments for base exception
-        """
-        details = kwargs.pop("details", {})
-        kwargs.pop("error_code", None)  # Avoid duplicate error_code argument
-
-        details["resource_uri"] = resource_uri
-        if resource_type:
-            details["resource_type"] = resource_type
-
-        super().__init__(
-            message=message,
-            error_code=ErrorCode.NOT_FOUND,
             details=details,
             **kwargs,
         )

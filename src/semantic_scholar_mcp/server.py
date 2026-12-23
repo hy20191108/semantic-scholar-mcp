@@ -25,16 +25,15 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field
 
+from core.cache import InMemoryCache
 from core.config import ApplicationConfig, get_config
-from core.core import InMemoryCache
-from core.error_handler import MCPErrorHandler, mcp_error_handler
+from core.error_handler import mcp_error_handler
 from core.exceptions import ValidationError
 from core.logging import (
     TextFormatter,
     get_logger,
     initialize_logging,
 )
-from core.metrics_collector import MetricsCollector
 from core.types import FieldOfStudy, PublicationType
 
 from .agent import ResearchAgent
@@ -54,7 +53,6 @@ from .utils import (
 
 # Type definitions for Serena compliance
 TResult = TypeVar("TResult")
-ToolResult = str  # Type alias for tool results (Serena-style string responses)
 logger = get_logger(__name__)
 
 
@@ -98,26 +96,12 @@ mcp = StrictFastMCP(name="semantic-scholar-mcp", instructions=INITIAL_MCP_INSTRU
 config: ApplicationConfig | None = None
 api_client: SemanticScholarClient | None = None
 research_agent: ResearchAgent | None = None  # Project management agent
-error_handler: MCPErrorHandler | None = None
-metrics_collector: MetricsCollector | None = None
 dashboard_stats: DashboardStats | None = None
 dashboard_api: DashboardAPI | None = None
 dashboard_thread = None
 dashboard_port = None
 dashboard_log_messages: list[str] = []
 dashboard_log_handler: logging.Handler | None = None
-
-
-async def execute_api_with_error_handling(operation_name: str, operation_func):
-    """Execute API operation with standardized error handling."""
-    try:
-        if api_client is None:
-            raise RuntimeError("API client is not initialized")
-        async with api_client:
-            return await operation_func()
-    except Exception as e:
-        logger.error(f"Error in {operation_name}: {e!s}")
-        return {"success": False, "error": {"type": "error", "message": str(e)}}
 
 
 def extract_pagination_params(limit=None, offset=None, default_limit=10):
@@ -208,31 +192,6 @@ def _model_to_dict(payload: Any) -> dict[str, Any]:
     raise TypeError(f"Unsupported payload type: {type(payload)!r}")
 
 
-def _success_payload(data: Any, **extra: Any) -> str:
-    """Create a standard success response for MCP tools."""
-    import json
-
-    payload = {"success": True, "data": data}
-    if extra:
-        payload.update(extra)
-    return json.dumps(payload, ensure_ascii=False, indent=2)
-
-
-def _validation_error_payload(exc: ValidationError) -> str:
-    """Format validation errors consistently across tools."""
-    import json
-
-    payload = {
-        "success": False,
-        "error": {
-            "type": "validation_error",
-            "message": str(exc),
-            "details": getattr(exc, "details", None),
-        },
-    }
-    return json.dumps(payload, ensure_ascii=False, indent=2)
-
-
 def _serialize_items(
     items: Sequence[Any],
     fields: list[str] | None = None,
@@ -304,7 +263,7 @@ def _launch_dashboard_browser(url: str) -> None:
 
 async def initialize_server():
     """Initialize server components."""
-    global config, api_client, research_agent, error_handler, metrics_collector
+    global config, api_client, research_agent
     global dashboard_stats, dashboard_api
 
     # Load .env file with robust path discovery
@@ -396,17 +355,6 @@ async def initialize_server():
         api_client=api_client,
         config=config,
     )
-
-    # Initialize error handler and metrics collector
-    metrics_collector = MetricsCollector(max_history=1000)
-    error_handler = MCPErrorHandler()
-
-    # Set global instances for decorators
-    from core.error_handler import set_global_error_handler
-    from core.metrics_collector import set_global_metrics_collector
-
-    set_global_metrics_collector(metrics_collector)
-    set_global_error_handler(error_handler)
 
     # Initialize Dashboard if enabled
     global dashboard_stats, dashboard_api, dashboard_log_messages, dashboard_log_handler
@@ -2389,20 +2337,6 @@ Please provide:
 
 
 # Server lifecycle
-
-
-async def on_startup():
-    """Initialize server on startup."""
-    logger.debug_mcp("MCP server startup initiated")
-    await initialize_server()
-    logger.debug_mcp("MCP server startup completed")
-
-
-async def on_shutdown():
-    """Cleanup on shutdown."""
-    logger.debug_mcp("MCP server shutdown initiated")
-    logger.info("Semantic Scholar MCP server shutting down")
-    logger.debug_mcp("MCP server shutdown completed")
 
 
 # Main entry point

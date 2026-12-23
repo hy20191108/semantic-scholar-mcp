@@ -100,27 +100,6 @@ This is a test note."""
             assert "date: 2024-01-01" in loaded
             assert "# Research Note" in loaded
 
-    def test_memory_search(self):
-        """Test memory search functionality."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            manager = MemoriesManager(tmpdir)
-
-            # Create multiple memories
-            manager.save_memory("ai_paper", "# AI Research\n\nTransformers are great")
-            manager.save_memory(
-                "ml_paper", "# Machine Learning\n\nNeural networks work"
-            )
-            manager.save_memory("stats_paper", "# Statistics\n\nBayesian methods")
-
-            # Search for "Transformers"
-            results = manager.search_memories("Transformers")
-            assert "ai_paper" in results
-            assert len(results["ai_paper"]) > 0
-
-            # Search for "Neural"
-            results = manager.search_memories("Neural")
-            assert "ml_paper" in results
-
     def test_memory_tools(self):
         """Test memory tools integration."""
         with tempfile.TemporaryDirectory() as tmpdir:

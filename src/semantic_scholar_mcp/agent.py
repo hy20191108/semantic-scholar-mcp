@@ -87,23 +87,6 @@ class ResearchAgent:
         """
         return self._active_project
 
-    def get_active_project_or_raise(self) -> Project:
-        """
-        Get the currently active project, raising an error if none is active.
-
-        Returns:
-            Active Project instance
-
-        Raises:
-            ProjectNotFoundError: If no project is active
-        """
-        if self._active_project is None:
-            raise ProjectNotFoundError(
-                "No project is currently active. Please activate a project first using "
-                "the activate_project tool."
-            )
-        return self._active_project
-
     def activate_project(self, project_path_or_name: str) -> Project:
         """
         Activate a project from a path or registered name.

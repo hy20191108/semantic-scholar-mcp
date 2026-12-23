@@ -4,47 +4,6 @@ import re
 from typing import Any
 
 
-def format_success_response(data: Any) -> dict[str, Any]:
-    """Format successful MCP response."""
-    return {
-        "success": True,
-        "data": data,
-    }
-
-
-def format_error_response(
-    error: Exception, error_type: str = "error"
-) -> dict[str, Any]:
-    """Format error MCP response."""
-    return {
-        "success": False,
-        "error": {
-            "type": error_type,
-            "message": str(error),
-        },
-    }
-
-
-def format_paginated_response(
-    items: list[Any],
-    total: int,
-    offset: int,
-    limit: int,
-    has_more: bool | None = None,
-) -> dict[str, Any]:
-    """Format paginated response."""
-    if has_more is None:
-        has_more = (offset + limit) < total
-
-    return {
-        "items": items,
-        "total": total,
-        "offset": offset,
-        "limit": limit,
-        "has_more": has_more,
-    }
-
-
 def extract_field_value(field_obj: Any) -> Any:
     """Extract actual value from Pydantic Field object or return value itself.
 

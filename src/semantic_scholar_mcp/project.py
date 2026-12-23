@@ -7,7 +7,6 @@ following the Serena architecture pattern.
 
 import json
 import logging
-import re
 from pathlib import Path
 from typing import Any
 
@@ -137,70 +136,6 @@ class MemoriesManager:
         memory_file_path.unlink()
         return f"Memory {name} deleted."
 
-    def search_memories(
-        self,
-        query: str,
-        case_sensitive: bool = False,
-        memory_name_filter: str | None = None,
-    ) -> dict[str, list[str]]:
-        """
-        Search for a pattern across all memories (Semantic Scholar extension).
-
-        Args:
-            query: Regular expression pattern to search for
-            case_sensitive: Whether to perform case-sensitive search
-            memory_name_filter: Optional filter for memory names (regex)
-
-        Returns:
-            Dictionary mapping memory names to lists of matching lines
-
-        Raises:
-            ValueError: If the regex pattern is invalid
-        """
-        try:
-            flags = 0 if case_sensitive else re.IGNORECASE
-            pattern = re.compile(query, flags)
-        except re.error as e:
-            raise ValueError(f"Invalid regex pattern '{query}': {e}") from e
-
-        # Validate memory_name_filter if provided
-        if memory_name_filter:
-            try:
-                re.compile(memory_name_filter)
-            except re.error as e:
-                raise ValueError(
-                    f"Invalid memory name filter regex '{memory_name_filter}': {e}"
-                ) from e
-
-        results: dict[str, list[str]] = {}
-
-        for memory_path in self._memory_dir.iterdir():
-            if not memory_path.is_file():
-                continue
-
-            memory_name = memory_path.name.replace(".md", "")
-
-            # Apply name filter if provided
-            if memory_name_filter and not re.search(memory_name_filter, memory_name):
-                continue
-
-            try:
-                with open(memory_path, encoding=self._encoding) as f:
-                    content = f.read()
-                    matches = pattern.findall(content)
-                    if matches:
-                        # Return matching lines with context
-                        lines = content.split("\n")
-                        matching_lines = [
-                            line for line in lines if pattern.search(line)
-                        ]
-                        results[memory_name] = matching_lines
-            except OSError as e:
-                logger.warning(f"Failed to read memory {memory_name}: {e}")
-                continue
-
-        return results
-
 
 class ProjectConfig(BaseModel):
     """
@@ -213,9 +148,6 @@ class ProjectConfig(BaseModel):
     research_topic: str | None = Field(None, description="Main research topic")
     default_fields_of_study: list[str] = Field(
         default_factory=list, description="Preferred fields of study for searches"
-    )
-    preferred_search_filters: dict[str, Any] = Field(
-        default_factory=dict, description="Default search filters"
     )
     encoding: str = Field(default=ENCODING, description="File encoding")
 
@@ -390,11 +322,6 @@ class Project:
             is_newly_created=True,
         )
 
-    def save_config(self) -> None:
-        """Save the current project configuration to disk."""
-        logger.info(f"Saving project configuration for {self.project_name}")
-        self.project_config.save(self.project_root)
-
     def get_activation_message(self) -> str:
         """
         Get a message to display when the project is activated.
@@ -427,23 +354,6 @@ class Project:
             )
 
         return msg
-
-    def validate_project_path(self, path: Path) -> None:
-        """
-        Validate that a path is within the project directory.
-
-        Args:
-            path: Path to validate
-
-        Raises:
-            ValueError: If path is outside project directory
-        """
-        path = Path(path).resolve()
-        if not path.is_relative_to(self.project_root):
-            raise ValueError(
-                f"Path {path} is outside project root {self.project_root}; "
-                "cannot access for safety reasons"
-            )
 
     def __repr__(self) -> str:
         """String representation of the project."""
