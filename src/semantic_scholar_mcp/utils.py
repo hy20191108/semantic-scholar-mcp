@@ -3,8 +3,6 @@
 import re
 from typing import Any
 
-from .models import PublicationType
-
 
 def format_success_response(data: Any) -> dict[str, Any]:
     """Format successful MCP response."""
@@ -105,35 +103,6 @@ def validate_batch_size(ids: list[str], max_size: int = 500) -> None:
     """
     if len(ids) > max_size:
         raise ValueError(f"Too many IDs: {len(ids)}, maximum allowed: {max_size}")
-
-
-def validate_publication_types(publication_types: list[str]) -> list[PublicationType]:
-    """Validate and convert publication type strings to enum values.
-
-    Args:
-        publication_types: List of publication type strings
-
-    Returns:
-        List of valid PublicationType enum values (invalid types are skipped)
-
-    Examples:
-        >>> validate_publication_types(['JournalArticle', 'Conference'])
-        [PublicationType.JOURNAL_ARTICLE, PublicationType.CONFERENCE]
-        >>> validate_publication_types(['Invalid'])
-        []
-    """
-    if not publication_types:
-        return []
-
-    valid_types = []
-    for pt in publication_types:
-        try:
-            valid_types.append(PublicationType(pt))
-        except ValueError:
-            # Skip invalid publication types silently
-            continue
-
-    return valid_types
 
 
 def _answer_name(name: str) -> str:

@@ -22,6 +22,8 @@ from pydantic import (
     model_validator,
 )
 
+from core.types import FieldOfStudy, PublicationType
+
 # Type variables
 T = TypeVar("T")
 
@@ -29,40 +31,6 @@ T = TypeVar("T")
 # =============================================================================
 # ENUMS AND CONSTANTS
 # =============================================================================
-
-
-class PublicationType(str, Enum):
-    """Publication type enumeration."""
-
-    JOURNAL_ARTICLE = "JournalArticle"
-    CONFERENCE = "Conference"
-    REVIEW = "Review"
-    DATASET = "Dataset"
-    BOOK = "Book"
-    BOOK_CHAPTER = "BookChapter"
-    THESIS = "Thesis"
-    EDITORIAL = "Editorial"
-    NEWS = "News"
-    STUDY = "Study"
-    LETTER = "Letter"
-    REPOSITORY = "Repository"
-    UNKNOWN = "Unknown"
-
-    def __str__(self):
-        return self.value
-
-
-class ExternalIdType(str, Enum):
-    """External ID type enumeration."""
-
-    DOI = "DOI"
-    ARXIV = "ArXiv"
-    MAG = "MAG"
-    ACMID = "ACM"
-    PUBMED = "PubMed"
-    PUBMED_CENTRAL = "PubMedCentral"
-    DBLP = "DBLP"
-    CORPUS_ID = "CorpusId"
 
 
 class EmbeddingType(str, Enum):
@@ -413,8 +381,10 @@ class SearchFilters(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     year_range: str | None = Field(None, alias="year")
-    fields_of_study: list[str] | None = Field(None, alias="fieldsOfStudy")
-    publication_types: list[str] | None = Field(None, alias="publicationTypes")
+    fields_of_study: list[FieldOfStudy] | None = Field(None, alias="fieldsOfStudy")
+    publication_types: list[PublicationType] | None = Field(
+        None, alias="publicationTypes"
+    )
     venue: str | None = None
     min_citation_count: int | None = Field(None, alias="minCitationCount")
     open_access_pdf: bool | None = Field(None, alias="openAccessPdf")

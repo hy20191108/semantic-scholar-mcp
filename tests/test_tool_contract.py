@@ -194,6 +194,17 @@ def documented_parameters(url):
     return min(matches, key=lambda match: match[0])[1]
 
 
+def documented_values(parameter):
+    """Return the values the official API lists for a parameter of a search."""
+    api = json.loads((SPECS / "semantic-scholar-graph-v1.json").read_text("utf-8"))
+    (description,) = [
+        item["description"]
+        for item in api["paths"]["/paper/search"]["parameters"]
+        if item["name"] == parameter
+    ]
+    return re.findall(r"<li>(?:<code>)?([^<]+)", description)
+
+
 def test_every_tool_is_covered():
     assert set(CALLS) | LOCAL_TOOLS == set(TOOLS)
 
@@ -252,6 +263,29 @@ async def test_missing_paper_is_asked_for_once(outside):
     assert "not found" in answer["error"]["message"]
     assert len(outside.requests) == 1
     assert not outside.waits
+
+
+LISTED_VALUES = {
+    "fields_of_study": "fieldsOfStudy",
+    "publication_types": "publicationTypes",
+}
+
+
+@pytest.mark.parametrize(
+    ("tool", "argument"),
+    [pair for pair in OPTIONAL_ARGUMENTS if pair[1] in LISTED_VALUES],
+)
+async def test_only_documented_values_are_accepted(outside, tool, argument):
+    # For "computer science" or "Thesis" the API finds no papers and does not say why.
+    documented = documented_values(LISTED_VALUES[argument])
+
+    for value in documented:
+        await call(tool, **CALLS[tool], **{argument: [value]})
+    assert len(outside.requests) == len(documented)
+
+    with pytest.raises(ToolError, match=documented[0]):
+        await call(tool, **CALLS[tool], **{argument: [documented[0].lower()]})
+    assert len(outside.requests) == len(documented)
 
 
 async def test_refused_requests_say_why_and_do_not_block_the_next_one(outside):

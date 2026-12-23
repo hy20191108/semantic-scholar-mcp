@@ -35,6 +35,7 @@ from core.logging import (
     initialize_logging,
 )
 from core.metrics_collector import MetricsCollector
+from core.types import FieldOfStudy, PublicationType
 
 from .agent import ResearchAgent
 from .api_client import SemanticScholarClient
@@ -674,7 +675,7 @@ async def search_papers(
     ),
     offset: int = Field(default=0, ge=0, description="Offset for pagination"),
     year: int | None = Field(default=None, description="Filter by publication year"),
-    fields_of_study: list[str] | None = Field(
+    fields_of_study: list[FieldOfStudy] | None = Field(
         default=None, description="Filter by fields of study"
     ),
     fields: list[str] | None = Field(
@@ -1173,10 +1174,10 @@ async def bulk_search_papers(
         default=None,
         description="Fields to include in response (supports dot notation)",
     ),
-    publication_types: list[str] | None = Field(
+    publication_types: list[PublicationType] | None = Field(
         default=None, description="Publication types to filter by"
     ),
-    fields_of_study: list[str] | None = Field(
+    fields_of_study: list[FieldOfStudy] | None = Field(
         default=None, description="Fields of study to filter by"
     ),
     year_range: str | None = Field(
@@ -1722,10 +1723,10 @@ async def search_papers_with_embeddings(
     ),
     limit: int = Field(default=10, ge=1, le=100, description="Number of results"),
     offset: int = Field(default=0, ge=0, description="Offset for pagination"),
-    publication_types: list[str] | None = Field(
+    publication_types: list[PublicationType] | None = Field(
         default=None, description="Filter by publication types"
     ),
-    fields_of_study: list[str] | None = Field(
+    fields_of_study: list[FieldOfStudy] | None = Field(
         default=None, description="Filter by fields of study"
     ),
     year_range: str | None = Field(
