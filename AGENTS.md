@@ -14,5 +14,6 @@
 ## MCPの契約
 
 - Semantic Scholar API toolの成功時JSON結果はトップレベルに`data`を持つ．paginationでは該当する`total`，`offset`，`limit`，`has_more`を，batchまたはrecommendationでは返却した`data`の要素数を`count`へ入れ，変更時は契約testも同じ変更単位で直す．
+- 呼ぶ側のAIには，送った要求が見えない．toolは受けた指定をすべて守るか，要求を送る前に理由を添えて断る．答えにはAPIが返した値だけを入れ，引用数の0のようなモデルの既定値で補わない．この約束は`tests/test_tool_contract.py`が全部のtoolで確かめる．toolを足したら，同じ変更で`CALLS`に呼び出しの例を足す．
 - tool説明の`Next Steps`は`src/semantic_scholar_mcp/resources/tool_instructions/**/*.yml`を正本とする．同名Markdownは互換用であり，Markdownだけを更新しない．
 - release作業は`docs/RELEASE_PROCESS.md`を入口に，`scripts/release.sh`と`.github/workflows/`の現行実装を照合する．release，tag，publishは明示された場合だけ実行する．

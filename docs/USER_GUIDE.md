@@ -526,22 +526,22 @@ Claude: I'll calculate comprehensive research metrics for reinforcement learning
 
 ### 5. Custom Filters and Sorting
 
-Create complex filtered searches:
+`bulk_search_papers` combines conditions and sorts the result:
 
-```python
-# Advanced filtering example
-filters = {
-    "year_range": (2020, 2024),
-    "min_citations": 50,
-    "fields_of_study": ["Computer Science", "AI"],
-    "open_access": True,
-    "venues": ["NeurIPS", "ICML", "ICLR"]
+```json
+{
+  "query": "reinforcement learning",
+  "year_range": "2020-2024",
+  "min_citation_count": 50,
+  "fields_of_study": ["Computer Science", "Mathematics"],
+  "open_access_pdf": true,
+  "venue": "NeurIPS,ICML,ICLR",
+  "sort": "citationCount:desc"
 }
-
-# Sort options
-sort_by = "citations"  # or "year", "relevance"
-sort_order = "desc"    # or "asc"
 ```
+
+It returns up to 1,000 papers, and `total` says how many match. A condition that the
+Semantic Scholar API does not know is refused with the reason.
 
 ## Search Syntax
 
