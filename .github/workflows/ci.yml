@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  schedule:
+    # A new release of a dependency can break the package without a change here.
+    - cron: "17 21 1 * *"
   workflow_dispatch:
 
 jobs:
@@ -32,6 +35,9 @@ jobs:
 
       - name: Run ruff format check
         run: uv run ruff format --check .
+
+      - name: Check that the dependencies match the imports
+        run: uv run --with deptry deptry src
 
   typecheck:
     name: Type Checking
@@ -77,9 +83,31 @@ jobs:
       - name: Run tests with coverage
         run: uv run pytest tests/ -v --tb=short --cov=src/semantic_scholar_mcp --cov-report=xml
 
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v5
-        with:
-          file: ./coverage.xml
-          fail_ci_if_error: false
-          token: ${{ secrets.CODECOV_TOKEN }}
+  package:
+    name: Built package (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+    env:
+      # Leave the project environment, so that uv picks the versions users get.
+      RUN: uv run --isolated --no-project --python ${{ matrix.python }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Build the package
+        run: uv build --wheel
+
+      - name: Start the server
+        run: $RUN --with dist/*.whl tests/smoke_test.py
+
+      - name: Run the tests with the newest dependencies
+        run: >
+          $RUN --with dist/*.whl --with pytest --with pytest-asyncio
+          --with pytest-cov --with pytest-mock --with respx
+          pytest tests --no-cov
