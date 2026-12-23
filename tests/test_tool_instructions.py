@@ -1,7 +1,7 @@
 """Tests for the authoritative MCP tool instructions."""
 
 from semantic_scholar_mcp import server
-from semantic_scholar_mcp.instruction_loader import format_next_steps, get_instruction
+from semantic_scholar_mcp.instruction_loader import format_next_steps
 
 
 async def test_registered_descriptions_contain_yaml_next_steps_once() -> None:
@@ -25,15 +25,3 @@ def test_exported_tool_docstrings_contain_yaml_next_steps_once() -> None:
 
         assert docstring.count("Next Steps:") == 1, tool_name
         assert expected in docstring, tool_name
-
-
-def test_markdown_fallback_matches_yaml() -> None:
-    """Compatibility templates mirror the authoritative YAML guidance."""
-    for tool_name, instruction in server.TOOL_INSTRUCTIONS.items():
-        markdown_steps = [
-            line.removeprefix("- ")
-            for line in get_instruction(tool_name).splitlines()
-            if line.startswith("- ")
-        ]
-
-        assert markdown_steps == instruction.get("next_steps", []), tool_name

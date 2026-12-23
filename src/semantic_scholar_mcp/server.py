@@ -40,7 +40,7 @@ from core.types import FieldOfStudy, PublicationType
 from .agent import ResearchAgent
 from .api_client import SemanticScholarClient
 from .dashboard import DashboardAPI, DashboardStats
-from .instruction_loader import load_all_instructions
+from .instruction_loader import format_next_steps, load_all_instructions
 from .models import (
     SearchFilters,
     SearchQuery,
@@ -558,17 +558,7 @@ def with_tool_instructions(tool_name: str) -> Callable[[ToolCoroutine], ToolCoro
     Implements Serena-style instruction injection by appending guidance
     to tool docstrings for better LLM interaction.
     """
-    from .instruction_loader import get_instruction, get_next_steps_text
-
-    # Support both YAML-based and Markdown-based instruction sources
-    _raw = TOOL_INSTRUCTIONS.get(tool_name)
-    if isinstance(_raw, dict):
-        # YAML dict: format Next Steps text from YAML
-        category = _raw.get("category", "")
-        instruction_text = get_next_steps_text(tool_name, category)
-    else:
-        # Markdown string fallback
-        instruction_text = _raw or get_instruction(tool_name)
+    instruction_text = format_next_steps(TOOL_INSTRUCTIONS[tool_name]["next_steps"])
 
     def decorator(func: ToolCoroutine) -> ToolCoroutine:
         if not asyncio.iscoroutinefunction(func):

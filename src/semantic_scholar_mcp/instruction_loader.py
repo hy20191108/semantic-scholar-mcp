@@ -5,8 +5,6 @@ This module provides YAML-based tool instruction loading and automatic
 docstring injection, inspired by Serena's architecture.
 """
 
-import inspect
-from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Final, TypedDict
@@ -113,79 +111,6 @@ def format_next_steps(next_steps: list[str]) -> str:
     return "\n".join(formatted_lines)
 
 
-def inject_yaml_instructions(tool_name: str, category: str) -> Callable:
-    """
-    Decorator to inject YAML-based instructions into tool docstring.
-
-    This decorator reads tool instructions from YAML files and appends them
-    to the tool function's docstring, following Serena's pattern of providing
-    guidance to the LLM about how to use the tool effectively.
-
-    Args:
-        tool_name: Name of the tool (must match YAML filename)
-        category: Category directory (paper/author/dataset/pdf/prompts)
-
-    Returns:
-        Decorated function with enhanced docstring
-
-    Example:
-        ```python
-        @inject_yaml_instructions("search_papers", "paper")
-        async def search_papers(query: str) -> str:
-            '''Search for papers.'''
-            ...
-        ```
-
-    The decorator will append Next Steps guidance from the YAML file:
-        ```
-        Search for papers.
-
-        Next Steps:
-            - Review the returned papers list
-            - Request summaries of interesting papers
-            - Refine query if needed
-        ```
-    """
-
-    def decorator(func: Callable) -> Callable:
-        # Load instruction from YAML
-        instruction = load_tool_instruction(tool_name, category)
-
-        # Get original docstring
-        original_doc = inspect.getdoc(func) or ""
-
-        # Build enhanced docstring
-        parts = [original_doc]
-
-        # Add Next Steps if available
-        next_steps = instruction.get("next_steps", [])
-        if next_steps:
-            next_steps_text = format_next_steps(next_steps)
-            parts.append(f"\n{next_steps_text}")
-
-        # Update function docstring
-        enhanced_doc = "\n".join(parts)
-        func.__doc__ = enhanced_doc
-
-        logger.debug(
-            "Injected YAML instructions into docstring",
-            tool_name=tool_name,
-            category=category,
-            original_length=len(original_doc),
-            enhanced_length=len(enhanced_doc),
-        )
-
-        return func
-
-    return decorator
-
-
-def clear_instruction_cache() -> None:
-    """Clear the instruction template cache (useful for testing/development)."""
-    load_tool_instruction.cache_clear()
-    logger.debug("Cleared instruction YAML cache")
-
-
 # Backward compatibility: functions for loading all instructions at once
 # (used by server.py if needed for validation/debugging)
 
@@ -221,22 +146,6 @@ def load_all_instructions() -> dict[str, ToolInstruction]:
     )
 
     return all_instructions
-
-
-def get_next_steps_text(tool_name: str, category: str) -> str:
-    """
-    Get formatted Next Steps text for a tool.
-
-    Args:
-        tool_name: Name of the tool
-        category: Category directory
-
-    Returns:
-        Formatted Next Steps text (empty string if none)
-    """
-    instruction = load_tool_instruction(tool_name, category)
-    next_steps = instruction.get("next_steps", [])
-    return format_next_steps(next_steps)
 
 
 # Markdown-based instruction loading (for backward compatibility with server.py)
@@ -275,90 +184,3 @@ TOOL_TEMPLATE_MAPPING: Final[dict[str, str]] = {
     "search_snippets": "prompts/search_snippets.md",
     "check_api_key_status": "prompts/check_api_key_status.md",
 }
-
-
-@lru_cache(maxsize=128)
-def _load_instruction_template(template_path: str) -> str:
-    """
-    Load instruction template from Markdown file with caching.
-
-    Args:
-        template_path: Relative path from INSTRUCTIONS_DIR
-            (e.g., 'paper/search_papers.md')
-
-    Returns:
-        Template content as string
-    """
-    full_path = INSTRUCTIONS_DIR / template_path
-
-    if not full_path.exists():
-        logger.warning(
-            "Instruction template not found",
-            template_path=template_path,
-            full_path=str(full_path),
-        )
-        return ""
-
-    try:
-        with open(full_path, encoding="utf-8") as f:
-            content = f.read().strip()
-
-        logger.debug(
-            "Loaded instruction template",
-            template_path=template_path,
-            content_length=len(content),
-        )
-        return content
-
-    except Exception as e:
-        logger.warning(
-            "Failed to load instruction template",
-            template_path=template_path,
-            error=str(e),
-        )
-        return ""
-
-
-def get_instruction(tool_name: str) -> str:
-    """
-    Get instruction text for a specific tool from Markdown template.
-
-    Args:
-        tool_name: Name of the tool
-
-    Returns:
-        Instruction text (empty string if not found)
-    """
-    template_path = TOOL_TEMPLATE_MAPPING.get(tool_name)
-
-    if not template_path:
-        logger.debug(
-            "No instruction template mapping for tool",
-            tool_name=tool_name,
-        )
-        return ""
-
-    return _load_instruction_template(template_path)
-
-
-def load_tool_instructions() -> dict[str, str]:
-    """
-    Load all tool instructions from Markdown templates.
-
-    Returns:
-        Dictionary mapping tool names to instruction text
-    """
-    instructions: dict[str, str] = {}
-
-    for tool_name, template_path in TOOL_TEMPLATE_MAPPING.items():
-        instruction_text = _load_instruction_template(template_path)
-        if instruction_text:
-            instructions[tool_name] = instruction_text
-
-    logger.info(
-        "Loaded tool instructions",
-        total_tools=len(instructions),
-        from_templates=len([v for v in instructions.values() if v]),
-    )
-
-    return instructions
