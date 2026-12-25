@@ -183,13 +183,6 @@ class PDFProcessingConfig(BaseModel):
         default=None,
         json_schema_extra={"env": "PDF_PROCESSING__ARTIFACT_TTL_HOURS"},
     )
-    enable_memory_capture: bool = Field(
-        default=True, json_schema_extra={"env": "PDF_PROCESSING__ENABLE_MEMORY_CAPTURE"}
-    )
-    memory_dir: Path = Field(
-        default=Path(".semantic_scholar_mcp/memories"),
-        json_schema_extra={"env": "PDF_PROCESSING__MEMORY_DIR"},
-    )
     default_output_mode: str = Field(
         default="chunks", json_schema_extra={"env": "PDF_PROCESSING__DEFAULT_OUTPUT"}
     )

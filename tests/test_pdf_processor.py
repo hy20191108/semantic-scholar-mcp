@@ -38,10 +38,8 @@ def build_config(tmp_path: Path) -> PDFProcessingConfig:
         pdf_dir=base_dir / "pdfs",
         markdown_dir=base_dir / "markdown",
         cache_index_file=base_dir / "cache" / "index.json",
-        memory_dir=base_dir / "memories",
         store_markdown_artifacts=True,
         store_chunk_artifacts=True,
-        enable_memory_capture=False,
     )
 
 
@@ -111,41 +109,6 @@ async def test_get_paper_fulltext_reuses_cached_artifacts(
     assert second.metadata["page_count"] == 2
     assert second.markdown == first.markdown
     assert second.pdf_path == first.pdf_path
-
-
-@pytest.mark.anyio
-async def test_memory_is_written_for_a_paper_whose_tldr_has_no_text(
-    sample_paper, tmp_path, monkeypatch
-):
-    """The API answers `"tldr": {"model": ..., "text": null}` for some papers."""
-    config = build_config(tmp_path)
-    config.enable_memory_capture = True
-    paper = Paper.model_validate(
-        {
-            **sample_paper.model_dump(by_alias=True, exclude_none=True),
-            "tldr": {"model": "tldr@v2.0.0", "text": None},
-        }
-    )
-
-    async def fake_fetch_pdf(**kwargs):
-        return tmp_path / "paper.pdf"
-
-    monkeypatch.setattr(pdf_processor, "_fetch_pdf_to_disk", fake_fetch_pdf)
-    monkeypatch.setattr(
-        pdf_processor,
-        "_convert_pdf_to_chunks",
-        lambda *_: [{"page": 1, "text": "First page"}],
-    )
-
-    result = await get_paper_fulltext(
-        paper_id="test-paper-id",
-        client=build_client(paper),
-        app_config=build_app_config(config),
-        output_mode="markdown",
-    )
-
-    assert result.memory_path is not None
-    assert "Not available." in result.memory_path.read_text(encoding="utf-8")
 
 
 @pytest.mark.anyio

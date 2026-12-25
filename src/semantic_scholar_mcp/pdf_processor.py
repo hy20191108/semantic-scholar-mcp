@@ -41,7 +41,6 @@ class PdfProcessingResult:
     markdown_path: Path | None
     chunks_path: Path | None
     images_dir: Path | None
-    memory_path: Path | None
     metadata: dict[str, Any]
 
 
@@ -360,7 +359,7 @@ async def _generate_markdown_artifacts(
     max_pages: int | None,
     force_refresh: bool,
 ) -> PdfProcessingResult:
-    """Convert a PDF into Markdown artifacts and optional memory entries."""
+    """Convert a PDF into Markdown artifacts."""
     markdown_dir = pdf_config.markdown_dir / prefix
     markdown_dir.mkdir(parents=True, exist_ok=True)
 
@@ -450,19 +449,6 @@ async def _generate_markdown_artifacts(
 
     markdown_text = _chunks_to_markdown(selected_chunks)
 
-    memory_path: Path | None = None
-    if pdf_config.enable_memory_capture and not cache_hit:
-        memory_path = _persist_processed_paper(
-            paper=paper,
-            markdown_text=stored_markdown,
-            chunks=raw_chunks,
-            hashed_id=hashed_id,
-            pdf_path=pdf_path,
-            markdown_path=markdown_path_on_disk or markdown_path,
-            chunks_path=chunks_path_on_disk or chunks_path,
-            pdf_config=pdf_config,
-        )
-
     _update_artifact_cache_index(
         pdf_config=pdf_config,
         hashed_id=hashed_id,
@@ -519,7 +505,6 @@ async def _generate_markdown_artifacts(
         images_dir=(
             images_dir_path if images_dir_path and images_dir_path.exists() else None
         ),
-        memory_path=memory_path,
         metadata=metadata,
     )
 
@@ -588,52 +573,6 @@ def _convert_pdf_to_chunks(
 ) -> list[dict[str, Any]]:
     """Wrapper to execute PyMuPDF4LLM conversion."""
     return pymupdf4llm.to_markdown(str(pdf_path), **conversion_kwargs)
-
-
-def _persist_processed_paper(
-    *,
-    paper: Paper,
-    markdown_text: str,
-    chunks: list[dict[str, Any]],
-    hashed_id: str,
-    pdf_path: Path,
-    markdown_path: Path,
-    chunks_path: Path,
-    pdf_config: PDFProcessingConfig,
-) -> Path:
-    """Persist a Serena-style memory entry for the processed paper."""
-    memory_dir = pdf_config.memory_dir
-    memory_dir.mkdir(parents=True, exist_ok=True)
-
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    memory_path = memory_dir / f"{timestamp}_{hashed_id}.md"
-
-    header_lines = [
-        f"# Paper Markdown Snapshot: {paper.title}",
-        "",
-        f"- Paper ID: `{paper.paper_id}`",
-        f"- Generated At: {datetime.now(timezone.utc).isoformat()}",
-        f"- PDF Path: `{pdf_path}`",
-        f"- Markdown Path: `{markdown_path}`",
-        f"- Chunks Path: `{chunks_path}`",
-        f"- Authors: {', '.join(author.name for author in paper.authors)}",
-        f"- Venue: {paper.venue or 'Unknown'} ({paper.year or 'N/A'})",
-        "",
-        "## TL;DR",
-        (paper.tldr and paper.tldr.text) or "Not available.",
-        "",
-        "## Markdown Preview",
-        markdown_text[: pdf_config.chunk_preview_length],
-        "",
-        "## Chunk Overview",
-    ]
-
-    for chunk in chunks[:10]:
-        preview = chunk.get("text", "")[: pdf_config.chunk_preview_length]
-        header_lines.append(f"- Page {chunk.get('page')}: {preview}")
-
-    memory_path.write_text("\n".join(header_lines), encoding="utf-8")
-    return memory_path
 
 
 def _update_artifact_cache_index(

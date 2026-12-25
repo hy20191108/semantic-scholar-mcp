@@ -1,6 +1,6 @@
 # Semantic Scholar MCP
 
-このリポジトリは，Semantic Scholar APIと研究管理機能をMCP toolとして提供するPython packageである．利用者向けの機能と導入方法は`README.md`を入口にする．
+このリポジトリは，Semantic Scholar APIをMCP toolとして提供するPython packageである．利用者向けの機能と導入方法は`README.md`を入口にする．
 
 ## 作業の境界
 

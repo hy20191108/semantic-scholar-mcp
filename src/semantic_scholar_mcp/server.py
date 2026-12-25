@@ -36,7 +36,6 @@ from core.logging import (
 )
 from core.types import FieldOfStudy, PublicationType
 
-from .agent import ResearchAgent
 from .api_client import SemanticScholarClient
 from .dashboard import DashboardAPI, DashboardStats
 from .instruction_loader import format_next_steps, load_all_instructions
@@ -95,7 +94,6 @@ mcp = StrictFastMCP(name="semantic-scholar-mcp", instructions=INITIAL_MCP_INSTRU
 # Global instances (initialized in initialize_server)
 config: ApplicationConfig | None = None
 api_client: SemanticScholarClient | None = None
-research_agent: ResearchAgent | None = None  # Project management agent
 dashboard_stats: DashboardStats | None = None
 dashboard_api: DashboardAPI | None = None
 dashboard_thread = None
@@ -109,16 +107,6 @@ def extract_pagination_params(limit=None, offset=None, default_limit=10):
     actual_limit = extract_field_value(limit) if limit is not None else default_limit
     actual_offset = extract_field_value(offset) if offset is not None else 0
     return actual_limit, actual_offset
-
-
-def _require_agent() -> ResearchAgent:
-    """Return the agent that keeps the projects or raise an error."""
-
-    if research_agent is None:
-        raise RuntimeError(
-            "The projects have not been initialized. Call initialize_server() first."
-        )
-    return research_agent
 
 
 def _require_config() -> ApplicationConfig:
@@ -260,7 +248,7 @@ def _launch_dashboard_browser(url: str) -> None:
 
 async def initialize_server():
     """Initialize server components."""
-    global config, api_client, research_agent
+    global config, api_client
     global dashboard_stats, dashboard_api
 
     # Load .env file with robust path discovery
@@ -345,12 +333,6 @@ async def initialize_server():
         retry_config=config.retry,
         logger=logger,
         cache=cache,
-    )
-
-    # Create Research Agent for project management
-    research_agent = ResearchAgent(
-        api_client=api_client,
-        config=config,
     )
 
     # Initialize Dashboard if enabled
@@ -1433,7 +1415,6 @@ async def get_paper_fulltext(
             ),
             "chunks_path": str(result.chunks_path) if result.chunks_path else None,
             "images_dir": str(result.images_dir) if result.images_dir else None,
-            "memory_path": str(result.memory_path) if result.memory_path else None,
         },
         "content": content,
         "metadata": result.metadata,
@@ -1661,200 +1642,6 @@ async def check_api_key_status() -> str:
     }
 
     return json.dumps({"success": True, "data": payload}, ensure_ascii=False, indent=2)
-
-
-# ============================================================================
-# Project Management & Memory Tools (Serena-compliant)
-# ============================================================================
-
-
-@tool
-async def write_memory(
-    memory_name: str,
-    content: str,
-    max_chars: int = Field(
-        default=100000, description="Maximum characters allowed in memory content"
-    ),
-) -> str:
-    """
-    Write or update a memory file in the active project.
-
-    Args:
-        memory_name: Name of the memory (without .md extension)
-        content: Content to save (Markdown format)
-        max_chars: Maximum characters allowed (default: 100000)
-
-    Returns:
-        Success message with memory name
-    """
-    from .tools.memory_tools import WriteMemoryTool
-
-    memory_tool = _require_agent().get_tool(WriteMemoryTool)
-    result = memory_tool.apply(
-        memory_name=memory_name, content=content, max_chars=max_chars
-    )
-    return json.dumps({"success": True, "data": result}, ensure_ascii=False)
-
-
-@tool
-async def read_memory(memory_name: str) -> str:
-    """
-    Read a memory file from the active project.
-
-    Args:
-        memory_name: Name of the memory to read
-
-    Returns:
-        Memory content as string
-    """
-    from .tools.memory_tools import ReadMemoryTool
-
-    memory_tool = _require_agent().get_tool(ReadMemoryTool)
-    result = memory_tool.apply(memory_name=memory_name)
-    return json.dumps({"success": True, "data": result}, ensure_ascii=False)
-
-
-@tool
-async def list_memories() -> str:
-    """
-    List all memories in the active project.
-
-    Returns:
-        JSON array of memory names
-    """
-    from .tools.memory_tools import ListMemoriesTool
-
-    memory_tool = _require_agent().get_tool(ListMemoriesTool)
-    return memory_tool.apply()
-
-
-@tool
-async def delete_memory(memory_name: str) -> str:
-    """
-    Delete a memory file from the active project.
-
-    Args:
-        memory_name: Name of the memory to delete
-
-    Returns:
-        Success message
-    """
-    from .tools.memory_tools import DeleteMemoryTool
-
-    memory_tool = _require_agent().get_tool(DeleteMemoryTool)
-    result = memory_tool.apply(memory_name=memory_name)
-    return json.dumps({"success": True, "data": result}, ensure_ascii=False)
-
-
-@tool
-async def edit_memory(
-    memory_name: str,
-    regex: str,
-    repl: str,
-    allow_multiple_occurrences: bool = False,
-) -> str:
-    """
-    Edit a memory file using regex replacement.
-
-    Args:
-        memory_name: Name of the memory to edit
-        regex: Python regex pattern to match
-        repl: Replacement string (supports backreferences)
-        allow_multiple_occurrences: If True, replace all matches (default: False)
-
-    Returns:
-        Success message with replacement count
-    """
-    from .tools.memory_tools import EditMemoryTool
-
-    memory_tool = _require_agent().get_tool(EditMemoryTool)
-    result = memory_tool.apply(
-        memory_name=memory_name,
-        regex=regex,
-        repl=repl,
-        allow_multiple_occurrences=allow_multiple_occurrences,
-    )
-    return json.dumps({"success": True, "data": result}, ensure_ascii=False)
-
-
-@tool
-async def create_project(
-    project_root: str,
-    project_name: str,
-    research_topic: str | None = None,
-    activate: bool = True,
-    default_fields_of_study: list[str] | None = None,
-) -> str:
-    """
-    Create a new research project.
-
-    Args:
-        project_root: Root directory for the project
-        project_name: Name of the project
-        research_topic: Optional research topic description
-        activate: Activate project after creation (default: True)
-        default_fields_of_study: Default fields for searches
-
-    Returns:
-        Success message with project information
-    """
-    from .tools.project_tools import CreateProjectTool
-
-    memory_tool = _require_agent().get_tool(CreateProjectTool)
-    result = memory_tool.apply(
-        project_root=project_root,
-        project_name=project_name,
-        research_topic=research_topic,
-        activate=activate,
-        default_fields_of_study=default_fields_of_study,
-    )
-    return json.dumps({"success": True, "data": result}, ensure_ascii=False)
-
-
-@tool
-async def activate_project(project_path_or_name: str) -> str:
-    """
-    Activate a research project.
-
-    Args:
-        project_path_or_name: Project path or registered name
-
-    Returns:
-        Activation message with project info
-    """
-    from .tools.project_tools import ActivateProjectTool
-
-    memory_tool = _require_agent().get_tool(ActivateProjectTool)
-    result = memory_tool.apply(project_path_or_name)
-    return json.dumps({"success": True, "data": result}, ensure_ascii=False)
-
-
-@tool
-async def list_projects() -> str:
-    """
-    List all registered research projects.
-
-    Returns:
-        JSON with project information
-    """
-    from .tools.project_tools import ListProjectsTool
-
-    memory_tool = _require_agent().get_tool(ListProjectsTool)
-    return memory_tool.apply()
-
-
-@tool
-async def get_current_config() -> str:
-    """
-    Get current agent configuration overview.
-
-    Returns:
-        JSON with agent configuration details
-    """
-    from .tools.project_tools import GetCurrentConfigTool
-
-    memory_tool = _require_agent().get_tool(GetCurrentConfigTool)
-    return memory_tool.apply()
 
 
 # Resource implementations

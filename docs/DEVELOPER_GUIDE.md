@@ -24,7 +24,6 @@ for every tool.
 | `src/semantic_scholar_mcp/api_client.py` | Requests, rate limit, retries, circuit breaker |
 | `src/semantic_scholar_mcp/models.py` | Papers, authors and the other answers of the API |
 | `src/semantic_scholar_mcp/pdf_processor.py` | PDF to Markdown |
-| `src/semantic_scholar_mcp/agent.py`, `project.py`, `tools/` | Projects and memories |
 | `src/semantic_scholar_mcp/resources/tool_instructions/` | The "Next Steps" that follow a tool's description |
 | `src/semantic_scholar_mcp/dashboard/` | The [dashboard](DASHBOARD.md) |
 | `src/core/` | Settings, errors, logging and the cache |

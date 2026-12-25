@@ -8,9 +8,8 @@ Access millions of academic papers from Semantic Scholar using the Model Context
 
 ## Features
 
-✅ **33 comprehensive tools** - Search papers, analyze citations, manage research  
+✅ **24 comprehensive tools** - Search papers, authors, citations, and datasets  
 ✅ **Smart AI prompts** - Literature reviews and citation analysis  
-✅ **Project & memory management** - Organize your research workflow  
 ✅ **Fast & reliable** - Built-in caching and error recovery  
 ✅ **Free to use** - No API key required (optional for higher limits)
 
@@ -59,7 +58,6 @@ Ask in natural language:
 "Show me details for paper DOI 10.1038/nature14539"
 "Get recommendations based on the BERT paper"
 "Create a literature review on quantum computing"
-"Save this review to memory as 'quantum_survey'"
 ```
 
 ## What You Can Do
@@ -81,12 +79,6 @@ Ask in natural language:
 - Semantic search with SPECTER embeddings
 - Citation network analysis
 - Research trend identification
-
-### 💾 Research Organization
-- Create multiple research projects
-- Save literature reviews and notes
-- Manage research memories
-- Switch between project contexts
 
 ### 📊 Datasets
 - Access Semantic Scholar datasets
