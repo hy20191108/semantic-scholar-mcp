@@ -5,6 +5,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Removed
+
+- The memory tools (`write_memory`, `read_memory`, `list_memories`, `edit_memory`,
+  `delete_memory`). AI agents can keep notes in files themselves.
+- The project tools (`create_project`, `activate_project`, `list_projects`,
+  `get_current_config`). Their only effect was to choose where the memories are kept.
+- The copy of each converted paper in `.semantic_scholar_mcp/memories`, `memory_path` in
+  the answer of `get_paper_fulltext`, and the settings
+  `PDF_PROCESSING__ENABLE_MEMORY_CAPTURE` and `PDF_PROCESSING__MEMORY_DIR`. Files that
+  exist already are left as they are.
+
 ## [0.5.0] - 2026-12-23
 
 ### Security
