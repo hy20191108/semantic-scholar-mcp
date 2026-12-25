@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [
-    {name = "hy20191108", email = "zwwp9976@gmail.com"},
+    {name = "hy20191108"},
 ]
 keywords = ["mcp", "semantic-scholar", "claude", "research", "papers", "api"]
 classifiers = [
